@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'blob_store_io.dart'
@@ -12,16 +13,55 @@ class PdfSource {
   final Uint8List? bytes;
 }
 
-/// 保存 PDF 原始文件的地方。各平台分别用本地目录或 IndexedDB。
+/// 正在导入的 PDF 暂存。流式读完并算出内容 ID 后，才用 [commit] 落位；
+/// 中途取消或发现重复时调用 [discard]。
+class StagedPdf {
+  StagedPdf({
+    required this.source,
+    required this.length,
+    required this.commit,
+    required this.discard,
+  });
+
+  /// 供导入时校验 PDF、读取页数、渲染封面。
+  final PdfSource source;
+
+  /// 已写入的字节数。
+  final int length;
+
+  /// 以 [id] 为文件名保存，返回正式的位置。
+  final Future<PdfSource> Function(String id) commit;
+
+  /// 丢弃暂存内容。
+  final Future<void> Function() discard;
+}
+
+/// 保存 PDF 和封面的地方。各平台分别用本地目录或 IndexedDB。
 abstract class BlobStore {
   Future<PdfSource> put(String id, Uint8List bytes);
 
+  /// 边读边存，不要求整份文件在内存里；返回暂存对象等待落位。
+  /// [onProgress] 报告已经读取的字节数。
+  Future<StagedPdf> stage(
+    Stream<List<int>> chunks, {
+    void Function(int bytesRead)? onProgress,
+  });
+
   Future<PdfSource?> get(String id);
 
+  /// 删除 PDF 和封面。
   Future<void> remove(String id);
 
-  /// 删除不在 [keep] 中的文件（清理孤儿文件）。
+  /// 删除不在 [keep] 中的 PDF 和封面（清理孤儿文件）。
   Future<void> retainOnly(Iterable<String> keep);
+
+  /// 保存封面图片的字节（已是缩小后的图片）。
+  Future<void> putCover(String id, Uint8List bytes);
+
+  /// 读取封面图片；没有封面时返回 null。
+  Future<Uint8List?> getCover(String id);
+
+  Future<void> removeCover(String id);
 }
 
 BlobStore createBlobStore() => platform.createBlobStore();

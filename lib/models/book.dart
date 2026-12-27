@@ -34,6 +34,11 @@ int _asInt(Object? value, int fallback) {
 String _asString(Object? value, String fallback) =>
     value is String ? value : fallback;
 
+DateTime? _asNullableDate(Object? value) {
+  if (value is String) return DateTime.tryParse(value);
+  return null;
+}
+
 DateTime _asDate(Object? value) {
   if (value is String) {
     final parsed = DateTime.tryParse(value);
@@ -136,6 +141,7 @@ class Book {
     this.pageOffset = 0,
     this.bookmarks = const [],
     this.chapters = const [],
+    this.coverUpdatedAt,
   });
 
   /// 即 PDF 内容的 SHA-1，用来去重。
@@ -157,6 +163,9 @@ class Book {
   final int pageOffset;
   final List<Bookmark> bookmarks;
   final List<Chapter> chapters;
+
+  /// 封面最近一次更新的时间；null 表示没有封面（显示生成的纯色封面）。
+  final DateTime? coverUpdatedAt;
 
   /// 给某物理页显示的页码。可能是 0 或负数（前置页）。
   int labelOf(int physicalPage) => physicalPage + pageOffset;
@@ -185,6 +194,8 @@ class Book {
     int? pageOffset,
     List<Bookmark>? bookmarks,
     List<Chapter>? chapters,
+    DateTime? coverUpdatedAt,
+    bool clearCover = false,
   }) {
     return Book(
       id: id,
@@ -198,6 +209,9 @@ class Book {
       pageOffset: pageOffset ?? this.pageOffset,
       bookmarks: bookmarks ?? this.bookmarks,
       chapters: chapters ?? this.chapters,
+      coverUpdatedAt: clearCover
+          ? null
+          : (coverUpdatedAt ?? this.coverUpdatedAt),
     );
   }
 
@@ -232,6 +246,7 @@ class Book {
       pageOffset: _asInt(json['pageOffset'], 0),
       bookmarks: bookmarks,
       chapters: chapters,
+      coverUpdatedAt: _asNullableDate(json['coverUpdatedAt']),
     );
   }
 
@@ -247,6 +262,7 @@ class Book {
     'pageOffset': pageOffset,
     'bookmarks': bookmarks.map((bookmark) => bookmark.toJson()).toList(),
     'chapters': chapters.map((chapter) => chapter.toJson()).toList(),
+    'coverUpdatedAt': coverUpdatedAt?.toIso8601String(),
   };
 }
 

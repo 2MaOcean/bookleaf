@@ -1,12 +1,18 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/library_store.dart';
 import '../models/book.dart';
+import '../utils/format.dart';
+import '../widgets/book_cover.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/edit_book_dialog.dart';
+import '../widgets/import_dialog.dart';
 import 'reader_screen.dart';
 
-enum _BookAction { rename, pageOffset, delete }
+enum _BookAction { edit, pageOffset, delete }
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key, required this.store});
@@ -19,19 +25,67 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   bool _importing = false;
+  ValueNotifier<ImportProgress>? _progress;
+
+  @override
+  void dispose() {
+    _progress?.dispose();
+    super.dispose();
+  }
 
   Future<void> _importPdf() async {
     if (_importing) return;
     setState(() => _importing = true);
+    var progressOpen = false;
+    // 上一次导入的通知器留到这次再释放，避免弹窗退场动画期间还在监听。
+    _progress?.dispose();
+    final progress = ValueNotifier<ImportProgress>(
+      const ImportProgress(ImportStage.reading),
+    );
+    _progress = progress;
     try {
       final file = await FilePicker.pickFile(
         dialogTitle: '选择 PDF',
         type: FileType.custom,
         allowedExtensions: const ['pdf'],
       );
-      if (file == null) return;
-      final bytes = await file.readAsBytes();
-      final result = await widget.store.importPdf(bytes, file.name);
+      if (file == null || !mounted) return;
+      int? totalBytes;
+      try {
+        totalBytes = await file.length();
+      } catch (_) {
+        totalBytes = null;
+      }
+      if (!mounted) return;
+      final draft = await showImportSetupDialog(
+        context,
+        fileName: file.name,
+        fileSize: totalBytes,
+      );
+      if (draft == null || !mounted) return;
+
+      final dialog = showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) =>
+            ImportProgressDialog(title: draft.title, progress: progress),
+      );
+      progressOpen = true;
+      final result = await widget.store.importPdfStream(
+        file.readAsByteStream(),
+        file.name,
+        title: draft.title,
+        cover: draft.cover,
+        autoCover: draft.autoCover,
+        totalBytes: totalBytes,
+        onProgress: (value) => progress.value = value,
+      );
+      if (!mounted) return;
+      if (progressOpen) {
+        Navigator.of(context, rootNavigator: true).pop();
+        progressOpen = false;
+        await dialog;
+      }
       if (!mounted) return;
       _showMessage(
         result.existed
@@ -43,6 +97,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } catch (_) {
       _showMessage('导入失败，请换一个文件再试。');
     } finally {
+      if (mounted && progressOpen) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
       if (mounted) setState(() => _importing = false);
     }
   }
@@ -64,15 +121,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _perform(Book book, _BookAction action) async {
     switch (action) {
-      case _BookAction.rename:
-        final title = await showTextInputDialog(
+      case _BookAction.edit:
+        final changed = await showEditBookDialog(
           context,
-          title: '重命名',
-          label: '书名',
-          initialText: book.title,
-          confirmLabel: '保存',
+          store: widget.store,
+          book: book,
         );
-        if (title != null) widget.store.rename(book.id, title);
+        if (changed) {
+          final title = widget.store.bookById(book.id)?.title ?? book.title;
+          _showMessage('已更新《$title》的信息');
+        }
       case _BookAction.pageOffset:
         await showPageOffsetDialog(
           context,
@@ -134,15 +192,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
         maxCrossAxisExtent: 200,
         mainAxisSpacing: 18,
         crossAxisSpacing: 14,
-        childAspectRatio: 0.62,
+        childAspectRatio: 0.58,
       ),
       itemCount: books.length,
       itemBuilder: (context, index) {
         final book = books[index];
         return _BookCard(
+          store: widget.store,
           book: book,
           onTap: () => _open(book),
-          onLongPress: () => _perform(book, _BookAction.rename),
+          onLongPress: () => _perform(book, _BookAction.edit),
           onAction: (action) => _perform(book, action),
         );
       },
@@ -174,7 +233,7 @@ class _EmptyLibrary extends StatelessWidget {
             Text('书架还是空的', style: theme.textTheme.titleLarge),
             const SizedBox(height: 8),
             Text(
-              '导入一本 PDF，像翻书一样阅读。',
+              '导入 PDF，自定义书名和封面，像翻书一样阅读。',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),
@@ -195,12 +254,14 @@ class _EmptyLibrary extends StatelessWidget {
 
 class _BookCard extends StatelessWidget {
   const _BookCard({
+    required this.store,
     required this.book,
     required this.onTap,
     required this.onLongPress,
     required this.onAction,
   });
 
+  final LibraryStore store;
   final Book book;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
@@ -210,7 +271,14 @@ class _BookCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final open = book.pageCount > 0 && book.lastPage > 1;
+    final progress = book.pageCount > 0
+        ? (book.lastPage / book.pageCount).clamp(0.0, 1.0)
+        : null;
+    final subtitle = book.pageCount > 0
+        ? (book.lastPage > 1
+              ? '读到第 ${book.lastPage} / ${book.pageCount} 页'
+              : '共 ${book.pageCount} 页')
+        : '打开以识别页数';
     return Card(
       child: InkWell(
         onTap: onTap,
@@ -219,10 +287,15 @@ class _BookCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: _Cover(book: book, onAction: onAction),
+              child: _Cover(
+                store: store,
+                book: book,
+                progress: progress,
+                onAction: onAction,
+              ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -234,13 +307,9 @@ class _BookCard extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 2),
                   Text(
-                    book.pageCount > 0
-                        ? (open
-                              ? '第 ${book.lastPage} / ${book.pageCount} 页'
-                              : '共 ${book.pageCount} 页')
-                        : '打开以识别页数',
+                    '$subtitle · ${formatFileSize(book.fileSize)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -258,69 +327,37 @@ class _BookCard extends StatelessWidget {
 }
 
 class _Cover extends StatelessWidget {
-  const _Cover({required this.book, required this.onAction});
+  const _Cover({
+    required this.store,
+    required this.book,
+    required this.progress,
+    required this.onAction,
+  });
 
+  final LibraryStore store;
   final Book book;
+  final double? progress;
   final ValueChanged<_BookAction> onAction;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final palette = _paletteFor(book.id, colorScheme.brightness);
-    final initial = book.title.characters.first;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: palette,
-        ),
-      ),
+    final colorScheme = Theme.of(context).colorScheme;
+    return ClipRRect(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // 书脊
-          Positioned(
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: 10,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    Colors.black.withValues(alpha: 0.22),
-                    Colors.black.withValues(alpha: 0.04),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Center(
-            child: Text(
-              initial,
-              style: theme.textTheme.displaySmall?.copyWith(
-                color: Colors.white.withValues(alpha: 0.94),
-                fontWeight: FontWeight.w600,
-                fontFamily: 'serif',
-              ),
-            ),
-          ),
-          if (book.pageCount > 0 && book.lastPage > 1)
+          BookCover(store: store, book: book),
+          if (progress != null && progress! > 0)
             Positioned(
-              left: 18,
-              right: 12,
-              bottom: 12,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: (book.lastPage / book.pageCount).clamp(0.0, 1.0),
-                  minHeight: 3,
-                  backgroundColor: Colors.white.withValues(alpha: 0.25),
-                  color: Colors.white.withValues(alpha: 0.85),
-                ),
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 4,
+                backgroundColor: Colors.black.withValues(alpha: 0.25),
+                color: Colors.white.withValues(alpha: 0.92),
               ),
             ),
           Positioned(
@@ -332,18 +369,19 @@ class _Cover extends StatelessWidget {
               iconSize: 20,
               icon: Icon(
                 Icons.more_vert,
-                color: Colors.white.withValues(alpha: 0.9),
+                color: Colors.white.withValues(alpha: 0.92),
+                shadows: const [Shadow(blurRadius: 4, color: Colors.black54)],
               ),
               color: colorScheme.surfaceContainerHigh,
               onSelected: onAction,
               itemBuilder: (context) => const [
                 PopupMenuItem(
-                  value: _BookAction.rename,
+                  value: _BookAction.edit,
                   child: ListTile(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
                     leading: Icon(Icons.edit_outlined),
-                    title: Text('重命名'),
+                    title: Text('编辑书名与封面'),
                   ),
                 ),
                 PopupMenuItem(
@@ -370,22 +408,5 @@ class _Cover extends StatelessWidget {
         ],
       ),
     );
-  }
-
-  List<Color> _paletteFor(String seed, Brightness brightness) {
-    final hue = (seed.hashCode.abs() % 360).toDouble();
-    final base = HSLColor.fromAHSL(
-      1,
-      hue,
-      0.34,
-      brightness == Brightness.dark ? 0.3 : 0.38,
-    ).toColor();
-    final dark = HSLColor.fromAHSL(
-      1,
-      (hue + 18) % 360,
-      0.36,
-      brightness == Brightness.dark ? 0.2 : 0.26,
-    ).toColor();
-    return [base, dark];
   }
 }

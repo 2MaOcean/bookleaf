@@ -149,8 +149,29 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (!_sourceLoaded) {
       return Scaffold(
         body: Center(
-          child: CircularProgressIndicator(
-            color: Theme.of(context).colorScheme.primary,
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  '正在打开《${book.title}》',
+                  style: Theme.of(context).textTheme.titleMedium,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '大文件首次打开可能需要几秒。',
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: Theme.of(context).colorScheme.outline),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -453,7 +474,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 2),
                   child: Text(
-                    '正在准备文档…',
+                    _pageCount > 0 ? '正在打开文档，已读取 $_pageCount 页…' : '正在准备文档…',
                     style: compact.copyWith(color: theme.colorScheme.outline),
                   ),
                 ),
@@ -543,8 +564,26 @@ class _ReaderScreenState extends State<ReaderScreen> {
       onPageChanged: _onPageChanged,
       onGeneralTap: _onGeneralTap,
       pagePaintCallbacks: _paintCallbacks,
-      loadingBannerBuilder: (context, bytesDownloaded, totalBytes) =>
-          const Center(child: CircularProgressIndicator()),
+      loadingBannerBuilder: (context, bytesDownloaded, totalBytes) {
+        final total = totalBytes;
+        final percent = total != null && total > 0
+            ? (bytesDownloaded / total * 100).clamp(0, 100).round()
+            : null;
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 14),
+              Text(
+                percent == null ? '正在加载页面…' : '正在打开文档 $percent%',
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: dark ? Colors.white70 : Colors.black54),
+              ),
+            ],
+          ),
+        );
+      },
       errorBannerBuilder: _buildErrorBanner,
       pageAnchor: PdfPageAnchor.top,
     );

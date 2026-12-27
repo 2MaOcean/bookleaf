@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:pdfrx/pdfrx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/book.dart';
@@ -11,7 +10,51 @@ import '../models/reader_prefs.dart';
 import 'blob_store_io.dart'
     if (dart.library.js_interop) 'blob_store_web.dart'
     as platform;
+import 'pdf_inspector.dart';
 import 'pdf_source.dart';
+
+/// 导入进行到哪一步。
+enum ImportStage {
+  /// 正在读取文件。
+  reading,
+
+  /// 正在检查 PDF、读取页数和封面。
+  checking,
+
+  /// 正在保存到书架。
+  saving,
+}
+
+/// 收集分块哈希算出的摘要。
+class _DigestSink implements Sink<Digest> {
+  Digest? value;
+
+  @override
+  void add(Digest digest) {
+    value = digest;
+  }
+
+  @override
+  void close() {}
+}
+
+/// 导入进度。
+class ImportProgress {
+  const ImportProgress(this.stage, {this.bytesRead = 0, this.totalBytes});
+
+  final ImportStage stage;
+  final int bytesRead;
+
+  /// 文件总字节数；平台没有提供时为 null。
+  final int? totalBytes;
+
+  /// 0–1 的完成比例；总大小未知时返回 null（界面显示不确定进度）。
+  double? get fraction {
+    final total = totalBytes;
+    if (total == null || total <= 0) return null;
+    return (bytesRead / total).clamp(0.0, 1.0);
+  }
+}
 
 /// 导入失败时给用户看的错误。
 class ImportException implements Exception {
@@ -25,13 +68,15 @@ class ImportException implements Exception {
 
 /// 书架的全部状态：书籍记录、阅读偏好，以及 PDF 文件本身。
 class LibraryStore extends ChangeNotifier {
-  LibraryStore({BlobStore? blobs})
-    : _blobs = blobs ?? platform.createBlobStore();
+  LibraryStore({BlobStore? blobs, PdfInspector? inspector})
+    : _blobs = blobs ?? platform.createBlobStore(),
+      _inspector = inspector ?? createPdfInspector();
 
   static const _booksKey = 'bookleaf.books.v1';
   static const _prefsKey = 'bookleaf.settings.v1';
 
   final BlobStore _blobs;
+  final PdfInspector _inspector;
   final List<Book> _books = [];
   ReaderPrefs _prefs = const ReaderPrefs();
   SharedPreferences? _prefsStore;
@@ -118,49 +163,145 @@ class LibraryStore extends ChangeNotifier {
   }
 
   /// 把 PDF 字节导入书架；相同内容的文件不会重复导入。
-  Future<ImportResult> importPdf(Uint8List bytes, String fileName) async {
-    if (bytes.isEmpty) {
+  Future<ImportResult> importPdf(
+    Uint8List bytes,
+    String fileName, {
+    String? title,
+    Uint8List? cover,
+    bool autoCover = true,
+    void Function(ImportProgress progress)? onProgress,
+  }) {
+    return importPdfStream(
+      Stream.value(bytes),
+      fileName,
+      title: title,
+      cover: cover,
+      autoCover: autoCover,
+      totalBytes: bytes.length,
+      onProgress: onProgress,
+    );
+  }
+
+  /// 边读边导入，不要求整份文件先读进内存。相同内容的文件不会重复导入。
+  ///
+  /// [title] 是自定义书名，省略时用文件名。[cover] 是用户选的封面（已压缩）；
+  /// 省略且 [autoCover] 为 true 时会渲染第一页作为封面。
+  Future<ImportResult> importPdfStream(
+    Stream<List<int>> chunks,
+    String fileName, {
+    String? title,
+    Uint8List? cover,
+    bool autoCover = true,
+    int? totalBytes,
+    void Function(ImportProgress progress)? onProgress,
+  }) async {
+    final digestSink = _DigestSink();
+    final hashSink = sha1.startChunkedConversion(digestSink);
+    var read = 0;
+    var hashed = false;
+    StagedPdf? staged;
+    try {
+      final hashing = chunks.map((chunk) {
+        hashSink.add(chunk);
+        return chunk;
+      });
+      staged = await _blobs.stage(
+        hashing,
+        onProgress: (bytesRead) {
+          read = bytesRead;
+          onProgress?.call(
+            ImportProgress(
+              ImportStage.reading,
+              bytesRead: bytesRead,
+              totalBytes: totalBytes,
+            ),
+          );
+        },
+      );
+      hashSink.close();
+      hashed = true;
+    } catch (_) {
+      if (!hashed) {
+        try {
+          hashSink.close();
+        } catch (_) {
+          // 流已经出错，忽略哈希收尾的错误。
+        }
+      }
+      rethrow;
+    }
+    if (staged.length == 0) {
+      await staged.discard();
       throw ImportException('文件是空的，无法导入。');
     }
-    final id = sha1.convert(bytes).toString();
+    final id = digestSink.value!.toString();
     final existing = bookById(id);
     if (existing != null) {
+      await staged.discard();
       final touched = existing.copyWith(lastOpenedAt: DateTime.now());
       final updated = _replaceBook(touched);
+      _sortBooks();
+      _persistBooks();
+      notifyListeners();
       await flush();
       return ImportResult(book: updated, existed: true);
     }
 
-    var pageCount = 0;
+    onProgress?.call(
+      ImportProgress(
+        ImportStage.checking,
+        bytesRead: read,
+        totalBytes: totalBytes,
+      ),
+    );
+    PdfInspection inspection;
     try {
-      await pdfrxFlutterInitialize();
-      final document = await PdfDocument.openData(
-        bytes,
-        sourceName: 'bookleaf-import-$id',
-        useProgressiveLoading: false,
+      inspection = await _inspector.inspect(
+        staged.source,
+        withCover: cover == null && autoCover,
       );
-      pageCount = document.pages.length;
-      await document.dispose();
-    } on PdfPasswordException {
-      // 加密文件先入库，打开时再向用户要密码。
-      pageCount = 0;
+    } on PdfInspectionException catch (problem) {
+      await staged.discard();
+      if (problem.problem == PdfImportProblem.encrypted) {
+        // 加密文件先入库，打开时再向用户要密码。
+        inspection = const PdfInspection(pageCount: 0);
+      } else {
+        throw ImportException('这不是有效的 PDF 文件，或文件已损坏。');
+      }
     } catch (_) {
+      await staged.discard();
       throw ImportException('这不是有效的 PDF 文件，或文件已损坏。');
     }
-    if (pageCount == 0) {
-      // 无法识别的加密 PDF 没有页数；后续由阅读器补上。
-    }
 
-    await _blobs.put(id, bytes);
+    onProgress?.call(
+      ImportProgress(
+        ImportStage.saving,
+        bytesRead: read,
+        totalBytes: totalBytes,
+      ),
+    );
+    await staged.commit(id);
+    final chosenCover = cover ?? inspection.cover;
     final now = DateTime.now();
+    if (chosenCover != null && chosenCover.isNotEmpty) {
+      try {
+        await _blobs.putCover(id, chosenCover);
+      } catch (_) {
+        // 封面保存失败不影响阅读，仍显示生成的封面。
+      }
+    }
+    final trimmedTitle = title?.trim();
     final book = Book(
       id: id,
-      title: bookTitleFromFileName(fileName),
+      title: trimmedTitle == null || trimmedTitle.isEmpty
+          ? bookTitleFromFileName(fileName)
+          : trimmedTitle,
       fileName: fileName,
-      pageCount: pageCount,
-      fileSize: bytes.length,
+      pageCount: inspection.pageCount,
+      fileSize: staged.length,
       importedAt: now,
       lastOpenedAt: now,
+      coverUpdatedAt: chosenCover == null ? null : now,
     );
     _books.insert(0, book);
     _sortBooks();
@@ -169,6 +310,39 @@ class LibraryStore extends ChangeNotifier {
     await flush();
     return ImportResult(book: book, existed: false);
   }
+
+  /// 设置自定义封面。[bytes] 应已经缩小成适合书架的图片。
+  Future<Book?> setCover(String id, Uint8List bytes) async {
+    final book = bookById(id);
+    if (book == null || bytes.isEmpty) return book;
+    try {
+      await _blobs.putCover(id, bytes);
+    } catch (_) {
+      return null;
+    }
+    final updated = _replaceBook(book.copyWith(coverUpdatedAt: DateTime.now()));
+    _persistBooks();
+    notifyListeners();
+    return updated;
+  }
+
+  /// 移除自定义封面，回到生成的纯色封面。
+  Future<Book?> removeCover(String id) async {
+    final book = bookById(id);
+    if (book == null) return null;
+    try {
+      await _blobs.removeCover(id);
+    } catch (_) {
+      // 记录清掉后，残留的封面文件由下次启动的清理处理。
+    }
+    final updated = _replaceBook(book.copyWith(clearCover: true));
+    _persistBooks();
+    notifyListeners();
+    return updated;
+  }
+
+  /// 读取自定义封面；没有时返回 null。
+  Future<Uint8List?> coverOf(String id) => _blobs.getCover(id);
 
   /// 等待尚未落盘的写入完成。
   Future<void> flush() => _writeQueue;
