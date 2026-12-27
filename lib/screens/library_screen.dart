@@ -80,7 +80,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         cover: draft.cover,
         autoCover: draft.autoCover,
         totalBytes: totalBytes,
-        onProgress: (value) => progress.value = value,
+        onProgress: (value) {
+          if (mounted) progress.value = value;
+        },
       );
       if (!mounted) return;
       message = result.existed
