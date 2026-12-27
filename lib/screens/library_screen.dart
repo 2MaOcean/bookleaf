@@ -36,13 +36,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _importPdf() async {
     if (_importing) return;
     setState(() => _importing = true);
-    var progressOpen = false;
     // 上一次导入的通知器留到这次再释放，避免弹窗退场动画期间还在监听。
     _progress?.dispose();
     final progress = ValueNotifier<ImportProgress>(
       const ImportProgress(ImportStage.reading),
     );
     _progress = progress;
+    var progressOpen = false;
+    Future<void>? progressDialog;
+    var message = '';
     try {
       final file = await FilePicker.pickFile(
         dialogTitle: '选择 PDF',
@@ -64,7 +66,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
       if (draft == null || !mounted) return;
 
-      final dialog = showDialog<void>(
+      progressDialog = showDialog<void>(
         context: context,
         barrierDismissible: false,
         builder: (_) =>
@@ -81,27 +83,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onProgress: (value) => progress.value = value,
       );
       if (!mounted) return;
-      if (progressOpen) {
-        Navigator.of(context, rootNavigator: true).pop();
-        progressOpen = false;
-        await dialog;
-      }
-      if (!mounted) return;
-      _showMessage(
-        result.existed
-            ? '书架里已有《${result.book.title}》'
-            : '已添加《${result.book.title}》',
-      );
+      message = result.existed
+          ? '书架里已有《${result.book.title}》'
+          : '已添加《${result.book.title}》';
     } on ImportException catch (error) {
-      _showMessage(error.message);
+      message = error.message;
     } catch (_) {
-      _showMessage('导入失败，请换一个文件再试。');
+      message = '导入失败，请换一个文件再试。';
     } finally {
       if (mounted && progressOpen) {
         Navigator.of(context, rootNavigator: true).pop();
+        progressOpen = false;
+        await progressDialog;
       }
       if (mounted) setState(() => _importing = false);
     }
+    if (message.isNotEmpty) _showMessage(message);
   }
 
   void _showMessage(String message) {

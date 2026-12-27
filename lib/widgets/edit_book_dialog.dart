@@ -162,7 +162,8 @@ class _EditBookDialogState extends State<EditBookDialog> {
                               : const Icon(Icons.image_outlined),
                           label: Text(_newCover == null ? '选择图片' : '更换图片'),
                         ),
-                        if (widget.book.coverUpdatedAt != null && _newCover == null)
+                        if (widget.book.coverUpdatedAt != null &&
+                            _newCover == null)
                           TextButton(
                             onPressed: _saving || _removeCover
                                 ? null
