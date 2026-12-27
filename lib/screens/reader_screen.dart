@@ -466,10 +466,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   String _pageLabel(Book book) {
     final label = book.labelOf(_currentPage);
-    if (_pageCount > 1) {
-      return '第 $label 页 / 共 $_pageCount 页';
-    }
-    if (_ready && _controller.isReady) {
+    if (_pageCount > 1 && _ready && _controller.isReady) {
       final range = _controller.currentPageRange;
       if (range != null && range.length > 1 && range.contains(_currentPage)) {
         final first = book.labelOf(range.firstPageNumber);
