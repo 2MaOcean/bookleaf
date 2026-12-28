@@ -49,6 +49,12 @@ abstract class BlobStore {
 
   Future<PdfSource?> get(String id);
 
+  /// 读取书的原始内容。Web 上返回内存内容，原生平台读取本地文件。
+  Future<Uint8List?> readBytes(String id);
+
+  /// 以流的方式读取原始内容，用于分享大文件；没有内容时返回 null。
+  Future<Stream<List<int>>?> openRead(String id);
+
   /// 删除 PDF 和封面。
   Future<void> remove(String id);
 

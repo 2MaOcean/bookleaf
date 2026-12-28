@@ -1,5 +1,41 @@
 import 'dart:math';
 
+/// 书的格式。未知扩展名按纯文本处理。
+enum BookFormat {
+  pdf,
+  markdown,
+  text;
+
+  /// 根据文件名判断格式。
+  static BookFormat fromFileName(String fileName) {
+    var name = fileName.replaceAll('\\', '/');
+    final slash = name.lastIndexOf('/');
+    if (slash >= 0) name = name.substring(slash + 1);
+    final dot = name.lastIndexOf('.');
+    final extension = dot >= 0 ? name.substring(dot + 1).toLowerCase() : '';
+    switch (extension) {
+      case 'pdf':
+        return pdf;
+      case 'md':
+      case 'markdown':
+        return markdown;
+      default:
+        return text;
+    }
+  }
+
+  String get label {
+    switch (this) {
+      case pdf:
+        return 'PDF';
+      case markdown:
+        return 'Markdown';
+      case text:
+        return '文本';
+    }
+  }
+}
+
 /// 生成在书内唯一的 ID（书签、章节用）。
 String newId() {
   final time = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
@@ -7,13 +43,24 @@ String newId() {
   return '$time-$random';
 }
 
-/// 取文件名（去掉路径和 .pdf 后缀）。
+/// 取文件名（去掉路径和扩展名）。未知扩展名也会去掉最后一段。
 String bookBaseName(String fileName) {
   var name = fileName.replaceAll('\\', '/');
   final slash = name.lastIndexOf('/');
   if (slash >= 0) name = name.substring(slash + 1);
-  if (name.toLowerCase().endsWith('.pdf')) {
-    name = name.substring(0, name.length - 4);
+  final lower = name.toLowerCase();
+  const known = ['.markdown', '.pdf', '.html', '.htm', '.text', '.txt', '.md'];
+  var stripped = false;
+  for (final extension in known) {
+    if (lower.endsWith(extension)) {
+      name = name.substring(0, name.length - extension.length);
+      stripped = true;
+      break;
+    }
+  }
+  if (!stripped) {
+    final dot = name.lastIndexOf('.');
+    if (dot > 0) name = name.substring(0, dot);
   }
   return name;
 }
@@ -128,6 +175,16 @@ class Chapter {
   );
 }
 
+BookFormat _formatFromJson(Object? value, String fileName) {
+  if (value is String) {
+    for (final format in BookFormat.values) {
+      if (format.name == value) return format;
+    }
+  }
+  // 旧记录没有 format 字段，当时只支持 PDF。
+  return BookFormat.pdf;
+}
+
 class Book {
   const Book({
     required this.id,
@@ -142,13 +199,20 @@ class Book {
     this.bookmarks = const [],
     this.chapters = const [],
     this.coverUpdatedAt,
+    this.format = BookFormat.pdf,
   });
 
-  /// 即 PDF 内容的 SHA-1，用来去重。
+  /// 即文件内容的 SHA-1，用来去重。
   final String id;
 
   final String title;
   final String fileName;
+
+  /// 阅读方式：PDF 排版、Markdown 或纯文本。
+  final BookFormat format;
+
+  /// 给界面显示用的格式名称，写在书名副标题里。
+  String get formatLabel => format.label;
 
   /// 0 表示还没识别出来（导入后首次打开会补上）。
   final int pageCount;
@@ -196,11 +260,13 @@ class Book {
     List<Chapter>? chapters,
     DateTime? coverUpdatedAt,
     bool clearCover = false,
+    BookFormat? format,
   }) {
     return Book(
       id: id,
       title: title ?? this.title,
       fileName: fileName,
+      format: format ?? this.format,
       pageCount: pageCount ?? this.pageCount,
       fileSize: fileSize,
       importedAt: importedAt,
@@ -234,10 +300,12 @@ class Book {
         }
       }
     }
+    final fileName = _asString(json['fileName'], '未命名.pdf');
     return Book(
       id: _asString(json['id'], ''),
       title: _asString(json['title'], '未命名'),
-      fileName: _asString(json['fileName'], '未命名.pdf'),
+      fileName: fileName,
+      format: _formatFromJson(json['format'], fileName),
       pageCount: _asInt(json['pageCount'], 0),
       fileSize: _asInt(json['fileSize'], 0),
       importedAt: _asDate(json['importedAt']),
@@ -254,6 +322,7 @@ class Book {
     'id': id,
     'title': title,
     'fileName': fileName,
+    'format': format.name,
     'pageCount': pageCount,
     'fileSize': fileSize,
     'importedAt': importedAt.toIso8601String(),

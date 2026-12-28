@@ -36,18 +36,29 @@ Future<ImportDraft?> showImportSetupDialog(
   BuildContext context, {
   required String fileName,
   int? fileSize,
+  BookFormat format = BookFormat.pdf,
 }) {
   return showDialog<ImportDraft>(
     context: context,
-    builder: (_) => ImportSetupDialog(fileName: fileName, fileSize: fileSize),
+    builder: (_) => ImportSetupDialog(
+      fileName: fileName,
+      fileSize: fileSize,
+      format: format,
+    ),
   );
 }
 
 class ImportSetupDialog extends StatefulWidget {
-  const ImportSetupDialog({super.key, required this.fileName, this.fileSize});
+  const ImportSetupDialog({
+    super.key,
+    required this.fileName,
+    this.fileSize,
+    this.format = BookFormat.pdf,
+  });
 
   final String fileName;
   final int? fileSize;
+  final BookFormat format;
 
   @override
   State<ImportSetupDialog> createState() => _ImportSetupDialogState();
@@ -100,8 +111,11 @@ class _ImportSetupDialogState extends State<ImportSetupDialog> {
     Navigator.of(context).pop(
       ImportDraft(
         title: title.isEmpty ? bookTitleFromFileName(widget.fileName) : title,
-        autoCover: _choice == CoverChoice.auto,
-        cover: _choice == CoverChoice.image ? _cover : null,
+        autoCover:
+            widget.format == BookFormat.pdf && _choice == CoverChoice.auto,
+        cover: widget.format == BookFormat.pdf && _choice == CoverChoice.image
+            ? _cover
+            : null,
       ),
     );
   }
@@ -146,41 +160,52 @@ class _ImportSetupDialogState extends State<ImportSetupDialog> {
                   errorText: _titleError,
                 ),
               ),
-              const SizedBox(height: 16),
-              Text('封面', style: theme.textTheme.labelLarge),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  ChoiceChip(
-                    label: const Text('自动'),
-                    selected: _choice == CoverChoice.auto,
-                    onSelected: (_) => setState(() {
-                      _choice = CoverChoice.auto;
-                      _coverError = null;
-                    }),
+              if (widget.format == BookFormat.pdf) ...[
+                const SizedBox(height: 16),
+                Text('封面', style: theme.textTheme.labelLarge),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('自动'),
+                      selected: _choice == CoverChoice.auto,
+                      onSelected: (_) => setState(() {
+                        _choice = CoverChoice.auto;
+                        _coverError = null;
+                      }),
+                    ),
+                    ChoiceChip(
+                      label: const Text('自选图片'),
+                      selected: _choice == CoverChoice.image,
+                      onSelected: (_) => setState(() {
+                        _choice = CoverChoice.image;
+                        _coverError = null;
+                      }),
+                    ),
+                    ChoiceChip(
+                      label: const Text('不设置'),
+                      selected: _choice == CoverChoice.none,
+                      onSelected: (_) => setState(() {
+                        _choice = CoverChoice.none;
+                        _coverError = null;
+                      }),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                _buildCoverArea(theme, colorScheme),
+              ] else
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    '导入后可在书本菜单里修改书名与封面。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
                   ),
-                  ChoiceChip(
-                    label: const Text('自选图片'),
-                    selected: _choice == CoverChoice.image,
-                    onSelected: (_) => setState(() {
-                      _choice = CoverChoice.image;
-                      _coverError = null;
-                    }),
-                  ),
-                  ChoiceChip(
-                    label: const Text('不设置'),
-                    selected: _choice == CoverChoice.none,
-                    onSelected: (_) => setState(() {
-                      _choice = CoverChoice.none;
-                      _coverError = null;
-                    }),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              _buildCoverArea(theme, colorScheme),
+                ),
             ],
           ),
         ),
@@ -278,7 +303,7 @@ class ImportProgressDialog extends StatelessWidget {
       case ImportStage.reading:
         return '正在读取文件…';
       case ImportStage.checking:
-        return '正在检查 PDF、生成封面…';
+        return '正在检查文件、生成封面…';
       case ImportStage.saving:
         return '正在保存到书架…';
     }
@@ -332,6 +357,102 @@ class ImportProgressDialog extends StatelessWidget {
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+/// 批量导入时显示当前文件和总进度。
+class ImportQueueDialog extends StatelessWidget {
+  const ImportQueueDialog({
+    super.key,
+    required this.title,
+    required this.progress,
+    required this.completed,
+    required this.total,
+  });
+
+  /// 当前正在导入的文件名或书名。
+  final ValueListenable<String> title;
+
+  final ValueListenable<ImportProgress> progress;
+
+  /// 已完成的数量。
+  final ValueListenable<int> completed;
+
+  /// 本次选择的总数量。
+  final ValueListenable<int> total;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return PopScope(
+      canPop: false,
+      child: AlertDialog(
+        content: SizedBox(
+          width: 280,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ValueListenableBuilder<String>(
+                valueListenable: title,
+                builder: (context, value, _) =>
+                    Text('正在导入', style: theme.textTheme.titleMedium),
+              ),
+              const SizedBox(height: 4),
+              ValueListenableBuilder<String>(
+                valueListenable: title,
+                builder: (context, value, _) => Text(
+                  value,
+                  style: theme.textTheme.bodyMedium,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(height: 16),
+              ValueListenableBuilder<ImportProgress>(
+                valueListenable: progress,
+                builder: (context, value, _) {
+                  final fraction = value.stage == ImportStage.reading
+                      ? value.fraction
+                      : null;
+                  final label = switch (value.stage) {
+                    ImportStage.reading => '正在读取文件…',
+                    ImportStage.checking => '正在检查文件、生成封面…',
+                    ImportStage.saving => '正在保存到书架…',
+                  };
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      LinearProgressIndicator(value: fraction),
+                      const SizedBox(height: 10),
+                      Text(
+                        label,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 14),
+              ValueListenableBuilder<int>(
+                valueListenable: completed,
+                builder: (context, done, _) => ValueListenableBuilder<int>(
+                  valueListenable: total,
+                  builder: (context, all, _) => Text(
+                    '已完成 $done / $all',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.outline,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

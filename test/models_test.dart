@@ -53,6 +53,15 @@ class _FakeBlobStore implements BlobStore {
   Future<PdfSource?> get(String id) async => files[id];
 
   @override
+  Future<Uint8List?> readBytes(String id) async => files[id]?.bytes;
+
+  @override
+  Future<Stream<List<int>>?> openRead(String id) async {
+    final bytes = files[id]?.bytes;
+    return bytes == null ? null : Stream.value(bytes);
+  }
+
+  @override
   Future<void> remove(String id) async {
     files.remove(id);
     covers.remove(id);
@@ -184,6 +193,18 @@ void main() {
         Book.fromJson({'id': 'a', 'coverUpdatedAt': '不是时间'}).coverUpdatedAt,
         isNull,
       );
+    });
+
+    test('格式字段可以往返，旧记录按 PDF 读取', () {
+      final markdown = _book().copyWith(format: BookFormat.markdown);
+      final restored = Book.fromJson(
+        jsonDecode(jsonEncode(markdown.toJson())) as Map<String, dynamic>,
+      );
+      expect(restored.format, BookFormat.markdown);
+      expect(restored.formatLabel, 'Markdown');
+      final legacy = Map<String, dynamic>.from(_book().toJson())
+        ..remove('format');
+      expect(Book.fromJson(legacy).format, BookFormat.pdf);
     });
 
     test('copyWith 不改变其他字段', () {

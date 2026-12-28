@@ -47,6 +47,15 @@ class _MemoryBlobStore implements BlobStore {
   Future<PdfSource?> get(String id) async => files[id];
 
   @override
+  Future<Uint8List?> readBytes(String id) async => files[id]?.bytes;
+
+  @override
+  Future<Stream<List<int>>?> openRead(String id) async {
+    final bytes = files[id]?.bytes;
+    return bytes == null ? null : Stream.value(bytes);
+  }
+
+  @override
   Future<void> remove(String id) async {
     files.remove(id);
     covers.remove(id);

@@ -11,6 +11,8 @@ import 'blob_store_io.dart'
     if (dart.library.js_interop) 'blob_store_web.dart'
     as platform;
 import 'pdf_inspector.dart';
+import 'text_decoder.dart';
+import 'text_pager.dart';
 import 'pdf_source.dart';
 
 /// 导入进行到哪一步。
@@ -171,9 +173,31 @@ class LibraryStore extends ChangeNotifier {
     bool autoCover = true,
     void Function(ImportProgress progress)? onProgress,
   }) {
-    return importPdfStream(
+    return importFile(
+      bytes,
+      fileName,
+      format: BookFormat.pdf,
+      title: title,
+      cover: cover,
+      autoCover: autoCover,
+      onProgress: onProgress,
+    );
+  }
+
+  /// 把完整的文件字节导入书架。相同内容（SHA-1 相同）不会重复导入。
+  Future<ImportResult> importFile(
+    Uint8List bytes,
+    String fileName, {
+    BookFormat? format,
+    String? title,
+    Uint8List? cover,
+    bool autoCover = true,
+    void Function(ImportProgress progress)? onProgress,
+  }) {
+    return importFileStream(
       Stream.value(bytes),
       fileName,
+      format: format,
       title: title,
       cover: cover,
       autoCover: autoCover,
@@ -182,10 +206,7 @@ class LibraryStore extends ChangeNotifier {
     );
   }
 
-  /// 边读边导入，不要求整份文件先读进内存。相同内容的文件不会重复导入。
-  ///
-  /// [title] 是自定义书名，省略时用文件名。[cover] 是用户选的封面（已压缩）；
-  /// 省略且 [autoCover] 为 true 时会渲染第一页作为封面。
+  /// 兼容旧的 PDF 导入入口。
   Future<ImportResult> importPdfStream(
     Stream<List<int>> chunks,
     String fileName, {
@@ -194,7 +215,35 @@ class LibraryStore extends ChangeNotifier {
     bool autoCover = true,
     int? totalBytes,
     void Function(ImportProgress progress)? onProgress,
+  }) {
+    return importFileStream(
+      chunks,
+      fileName,
+      format: BookFormat.pdf,
+      title: title,
+      cover: cover,
+      autoCover: autoCover,
+      totalBytes: totalBytes,
+      onProgress: onProgress,
+    );
+  }
+
+  /// 边读边导入，不要求整份文件先读进内存。
+  ///
+  /// [format] 省略时按 [fileName] 的扩展名判断，不认识的格式按纯文本处理。
+  /// [title] 是自定义书名，省略时用文件名。[cover] 是用户选的封面（已压缩）；
+  /// 省略且 [autoCover] 为 true 时，PDF 会渲染第一页作为封面。
+  Future<ImportResult> importFileStream(
+    Stream<List<int>> chunks,
+    String fileName, {
+    BookFormat? format,
+    String? title,
+    Uint8List? cover,
+    bool autoCover = true,
+    int? totalBytes,
+    void Function(ImportProgress progress)? onProgress,
   }) async {
+    final bookFormat = format ?? BookFormat.fromFileName(fileName);
     final digestSink = _DigestSink();
     final hashSink = sha1.startChunkedConversion(digestSink);
     var read = 0;
@@ -254,23 +303,25 @@ class LibraryStore extends ChangeNotifier {
         totalBytes: totalBytes,
       ),
     );
-    PdfInspection inspection;
-    try {
-      inspection = await _inspector.inspect(
-        staged.source,
-        withCover: cover == null && autoCover,
-      );
-    } on PdfInspectionException catch (problem) {
-      await staged.discard();
-      if (problem.problem == PdfImportProblem.encrypted) {
-        // 加密文件先入库，打开时再向用户要密码。
-        inspection = const PdfInspection(pageCount: 0);
-      } else {
+    var inspection = const PdfInspection(pageCount: 0);
+    if (bookFormat == BookFormat.pdf) {
+      try {
+        inspection = await _inspector.inspect(
+          staged.source,
+          withCover: cover == null && autoCover,
+        );
+      } on PdfInspectionException catch (problem) {
+        await staged.discard();
+        if (problem.problem == PdfImportProblem.encrypted) {
+          // 加密文件先入库，打开时再向用户要密码。
+          inspection = const PdfInspection(pageCount: 0);
+        } else {
+          throw ImportException('这不是有效的 PDF 文件，或文件已损坏。');
+        }
+      } catch (_) {
+        await staged.discard();
         throw ImportException('这不是有效的 PDF 文件，或文件已损坏。');
       }
-    } catch (_) {
-      await staged.discard();
-      throw ImportException('这不是有效的 PDF 文件，或文件已损坏。');
     }
 
     onProgress?.call(
@@ -281,6 +332,15 @@ class LibraryStore extends ChangeNotifier {
       ),
     );
     await staged.commit(id);
+    var pageCount = inspection.pageCount;
+    if (bookFormat != BookFormat.pdf && pageCount <= 0) {
+      try {
+        final bytes = await _blobs.readBytes(id);
+        if (bytes != null) pageCount = countTextPages(decodeText(bytes));
+      } catch (_) {
+        // 页数只是展示信息，识别失败时打开后再补。
+      }
+    }
     final chosenCover = cover ?? inspection.cover;
     final now = DateTime.now();
     if (chosenCover != null && chosenCover.isNotEmpty) {
@@ -297,7 +357,8 @@ class LibraryStore extends ChangeNotifier {
           ? bookTitleFromFileName(fileName)
           : trimmedTitle,
       fileName: fileName,
-      pageCount: inspection.pageCount,
+      format: bookFormat,
+      pageCount: pageCount,
       fileSize: staged.length,
       importedAt: now,
       lastOpenedAt: now,
@@ -348,6 +409,19 @@ class LibraryStore extends ChangeNotifier {
   Future<void> flush() => _writeQueue;
 
   Future<PdfSource?> sourceOf(String id) => _blobs.get(id);
+
+  /// 读取书的原始内容；缺失时返回 null。
+  Future<Uint8List?> readBytes(String id) => _blobs.readBytes(id);
+
+  /// 以流的方式读取原始内容，供分享使用。
+  Future<Stream<List<int>>?> openContent(String id) => _blobs.openRead(id);
+
+  /// 把文本/Markdown 的内容解码成字符串；缺失时返回 null。
+  Future<String?> readText(String id) async {
+    final bytes = await _blobs.readBytes(id);
+    if (bytes == null) return null;
+    return decodeText(bytes);
+  }
 
   Future<bool> removeBook(String id) async {
     final index = _books.indexWhere((book) => book.id == id);

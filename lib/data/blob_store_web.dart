@@ -75,6 +75,19 @@ class _WebBlobStore implements BlobStore {
   }
 
   @override
+  Future<Uint8List?> readBytes(String id) async {
+    final source = await get(id);
+    return source?.bytes;
+  }
+
+  @override
+  Future<Stream<List<int>>?> openRead(String id) async {
+    final source = await get(id);
+    final bytes = source?.bytes;
+    return bytes == null ? null : Stream.value(bytes);
+  }
+
+  @override
   Future<PdfSource?> get(String id) async {
     final db = await _database();
     final txn = db.transaction(_storeName, idbModeReadOnly);

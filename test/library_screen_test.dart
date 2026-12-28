@@ -49,6 +49,15 @@ class _MemoryBlobStore implements BlobStore {
   Future<PdfSource?> get(String id) async => files[id];
 
   @override
+  Future<Uint8List?> readBytes(String id) async => files[id]?.bytes;
+
+  @override
+  Future<Stream<List<int>>?> openRead(String id) async {
+    final bytes = files[id]?.bytes;
+    return bytes == null ? null : Stream.value(bytes);
+  }
+
+  @override
   Future<void> remove(String id) async {
     files.remove(id);
     covers.remove(id);
@@ -97,7 +106,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('书架还是空的'), findsOneWidget);
-    expect(find.text('导入 PDF'), findsWidgets);
+    expect(find.text('导入书籍'), findsWidgets);
   });
 
   testWidgets('书架卡片显示书名、进度、文件大小和操作菜单', (tester) async {

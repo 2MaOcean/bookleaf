@@ -20,6 +20,16 @@ T _enumByName<T extends Enum>(List<T> values, Object? name, T fallback) {
   return fallback;
 }
 
+double _fontSize(Object? value) {
+  if (value is num) {
+    return value.toDouble().clamp(
+      ReaderPrefs.minTextFontSize,
+      ReaderPrefs.maxTextFontSize,
+    );
+  }
+  return 17;
+}
+
 /// 全局阅读偏好（对所有书生效）。
 class ReaderPrefs {
   const ReaderPrefs({
@@ -27,6 +37,7 @@ class ReaderPrefs {
     this.themeMode = AppThemeMode.system,
     this.keepAwake = true,
     this.invertImages = false,
+    this.textFontSize = 17,
   });
 
   final ReaderLayout layout;
@@ -38,17 +49,25 @@ class ReaderPrefs {
   /// 夜间模式下把图片/扫描页一并反色。
   final bool invertImages;
 
+  /// 文本/Markdown 阅读器的字号。
+  final double textFontSize;
+
+  static const double minTextFontSize = 13;
+  static const double maxTextFontSize = 28;
+
   ReaderPrefs copyWith({
     ReaderLayout? layout,
     AppThemeMode? themeMode,
     bool? keepAwake,
     bool? invertImages,
+    double? textFontSize,
   }) {
     return ReaderPrefs(
       layout: layout ?? this.layout,
       themeMode: themeMode ?? this.themeMode,
       keepAwake: keepAwake ?? this.keepAwake,
       invertImages: invertImages ?? this.invertImages,
+      textFontSize: textFontSize ?? this.textFontSize,
     );
   }
 
@@ -68,6 +87,7 @@ class ReaderPrefs {
       invertImages: json['invertImages'] is bool
           ? json['invertImages'] as bool
           : false,
+      textFontSize: _fontSize(json['textFontSize']),
     );
   }
 
@@ -76,5 +96,6 @@ class ReaderPrefs {
     'themeMode': themeMode.name,
     'keepAwake': keepAwake,
     'invertImages': invertImages,
+    'textFontSize': textFontSize,
   };
 }

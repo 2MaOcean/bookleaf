@@ -98,6 +98,30 @@ class _IoBlobStore implements BlobStore {
   }
 
   @override
+  Future<Uint8List?> readBytes(String id) async {
+    final dir = await _pdfDirectory();
+    final file = File(p.join(dir.path, _fileName(id)));
+    try {
+      if (!await file.exists()) return null;
+      return await file.readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<Stream<List<int>>?> openRead(String id) async {
+    final dir = await _pdfDirectory();
+    final file = File(p.join(dir.path, _fileName(id)));
+    try {
+      if (!await file.exists()) return null;
+      return file.openRead();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
   Future<PdfSource?> get(String id) async {
     final dir = await _pdfDirectory();
     final file = File(p.join(dir.path, _fileName(id)));
