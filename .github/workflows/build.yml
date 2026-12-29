@@ -187,7 +187,7 @@ jobs:
           awk -v ver="$VER" '
             /^## / { if (found) exit; if (index($0, ver) > 0) { found = 1; next } }
             found { print }
-          ' CHANGELOG.md | sed '/./,\$!d' > notes.md
+          ' CHANGELOG.md | sed '/./,$!d' > notes.md
           [ -s notes.md ] || echo "书页 $TAG" > notes.md
           gh release create "$TAG" release/* \
             --title "书页 $TAG" \
