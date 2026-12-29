@@ -24,6 +24,8 @@
 
 GitHub Actions 在每次推送到 `main` 时自动编译并运行静态检查和测试，产物可在对应工作流的 Artifacts 中下载：
 
+正式发布版本（APK、各平台压缩包的固定下载地址）见 [GitHub Releases](https://github.com/2MaOcean/bookleaf/releases)。
+
 | 平台 | 产物 |
 | --- | --- |
 | Android | `bookleaf-android`（APK，release） |
