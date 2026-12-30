@@ -5,6 +5,8 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../models/book.dart';
 import 'library_store.dart';
+import 'reader_markdown.dart';
+import 'text_pager.dart';
 import 'text_decoder.dart';
 
 /// 分享 HTML 中一本书的原始数据。
@@ -43,11 +45,19 @@ class ShareFormatException implements Exception {
 
 /// 每个分享 HTML 都需要的样式、脚本和模板。
 class _ShareChrome {
-  _ShareChrome({required this.css, required this.js, required this.template});
+  _ShareChrome({
+    required this.css,
+    required this.js,
+    required this.template,
+    required this.purify,
+    required this.icons,
+  });
 
   final String css;
   final String js;
   final String template;
+  final String purify;
+  final String icons;
 }
 
 /// 只有分享 PDF 时才需要内嵌的 PDF.js 和字形资源。
@@ -75,8 +85,16 @@ Future<_ShareChrome> _loadChrome() {
       _readAsset('viewer.css'),
       _readAsset('viewer.js'),
       _readAsset('viewer.template.html'),
+      _readAsset('purify.min.js'),
+      _readAsset('icons.js'),
     ]);
-    return _ShareChrome(css: values[0], js: values[1], template: values[2]);
+    return _ShareChrome(
+      css: values[0],
+      js: values[1],
+      template: values[2],
+      purify: values[3],
+      icons: values[4],
+    );
   });
 }
 
@@ -127,6 +145,22 @@ Stream<String> _base64Chunks(Stream<List<int>> bytes) async* {
   }
   sink.close();
   if (buffer.isNotEmpty) yield buffer.toString();
+}
+
+/// 根据图片字节判断 MIME；识别不出时返回 null。
+String? _imageMime(Uint8List bytes) {
+  bool at(int offset, int a, int b, [int? c, int? d]) =>
+      bytes[offset] == a &&
+      bytes[offset + 1] == b &&
+      (c == null || bytes[offset + 2] == c) &&
+      (d == null || bytes[offset + 3] == d);
+  if (bytes.length >= 8 && at(0, 0x89, 0x50, 0x4E, 0x47)) return 'image/png';
+  if (bytes.length >= 3 && at(0, 0xFF, 0xD8, 0xFF)) return 'image/jpeg';
+  if (bytes.length >= 6 && at(0, 0x47, 0x49, 0x46)) return 'image/gif';
+  if (bytes.length >= 12 && bytes[0] == 0x52 && bytes[8] == 0x57) {
+    return 'image/webp';
+  }
+  return null;
 }
 
 class _StringSink implements Sink<String> {
@@ -200,6 +234,9 @@ Stream<Uint8List> buildShareHtmlStream(
     write(pdf.resources);
     write('</script>\n');
   }
+  // 浏览器端净化 Markdown 中的原始 HTML，并把 Material 图标路径提供给界面。
+  write('<script>\n${chrome.purify}\n</script>\n');
+  write('<script>\n${chrome.icons}\n</script>\n');
   write(afterLibs[0]);
   write('<script id="bookleaf-books" type="application/json">[');
   for (var i = 0; i < entries.length; i++) {
@@ -216,7 +253,37 @@ Stream<Uint8List> buildShareHtmlStream(
       'fileName': book.fileName,
       'format': format,
       'size': entry.bytes?.length ?? book.fileSize,
+      'pageOffset': book.pageOffset,
+      'lastPage': book.lastPage,
     };
+    if (book.chapters.isNotEmpty) {
+      base['chapters'] = [
+        for (final chapter in book.chapters)
+          {
+            'title': chapter.title,
+            'page': chapter.page,
+            'level': chapter.level,
+          },
+      ];
+    }
+    if (book.bookmarks.isNotEmpty) {
+      base['bookmarks'] = [
+        for (final bookmark in book.bookmarks)
+          {'title': bookmark.title, 'page': bookmark.page},
+      ];
+    }
+    if (book.coverUpdatedAt != null) {
+      try {
+        final loaded = await store.coverOf(book.id);
+        final cover = loaded ?? Uint8List(0);
+        final mime = cover.isEmpty ? null : _imageMime(cover);
+        if (mime != null) {
+          base['cover'] = 'data:$mime;base64,${base64Encode(cover)}';
+        }
+      } catch (_) {
+        // 封面读取失败时忽略，界面会退回生成的纯色封面。
+      }
+    }
     if (format == 'pdf') {
       base['data'] = '';
       base['pages'] = book.pageCount;
@@ -240,14 +307,16 @@ Stream<Uint8List> buildShareHtmlStream(
       base['data'] = base64Encode(bytes);
       final text = decodeText(bytes, maxLength: null);
       base['chars'] = text.length;
-      base['html'] = format == 'markdown'
-          ? md.markdownToHtml(
-              text,
-              extensionSet: md.ExtensionSet.gitHubFlavored,
-              encodeHtml: true,
-              enableTagfilter: true,
-            )
-          : '<pre>${const HtmlEscape().convert(text)}</pre>';
+      // 与 App 一致：在块边界按字符数分页，浏览器端按页展示。
+      if (format == 'markdown') {
+        final pageNodes = paginateMarkdownNodes(parseMarkdown(text));
+        base['pages'] = [
+          for (final page in pageNodes)
+            md.renderToHtml(page, enableTagfilter: true),
+        ];
+      } else {
+        base['pages'] = paginateText(text);
+      }
       write(_safeJson(base));
     }
   }
