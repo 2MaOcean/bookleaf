@@ -114,6 +114,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
     unawaited(_loadSource());
   }
 
+  /// 阅读底色与 App 外观明暗不一致时，阅读器内部换成与底色匹配的主题，
+  /// 让图标、滑块和按钮的颜色保持足够对比度。
+  ThemeData _readerTheme(ReaderPrefs prefs) {
+    final base = Theme.of(context);
+    final palette = ReaderPalette.of(base, prefs);
+    final wantDark = palette.isDark;
+    if ((base.brightness == Brightness.dark) == wantDark) return base;
+    return wantDark
+        ? BookleafTheme.dark(seed: prefs.seedColor)
+        : BookleafTheme.light(seed: prefs.seedColor);
+  }
+
   void _onStore() {
     if (!mounted) return;
     final keep = widget.store.prefs.keepAwake;
@@ -196,32 +208,36 @@ class _ReaderScreenState extends State<ReaderScreen> {
     }
     final palette = ReaderPalette.of(Theme.of(context), widget.store.prefs);
     final dark = palette.isDark;
-    return Scaffold(
-      backgroundColor: palette.background,
-      body: Stack(
-        children: [
-          Positioned.fill(child: _buildViewer(book, dark)),
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: _bar(
-              visible: _barsVisible,
-              hiddenOffset: const Offset(0, -1.3),
-              child: _buildTopBar(book, dark),
+    final readerTheme = _readerTheme(widget.store.prefs);
+    return Theme(
+      data: readerTheme,
+      child: Scaffold(
+        backgroundColor: palette.background,
+        body: Stack(
+          children: [
+            Positioned.fill(child: _buildViewer(book, dark)),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: _bar(
+                visible: _barsVisible,
+                hiddenOffset: const Offset(0, -1.3),
+                child: _buildTopBar(book, dark),
+              ),
             ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: _bar(
-              visible: _barsVisible,
-              hiddenOffset: const Offset(0, 1.3),
-              child: _buildBottomBar(book),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: _bar(
+                visible: _barsVisible,
+                hiddenOffset: const Offset(0, 1.3),
+                child: _buildBottomBar(book),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -292,17 +308,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   Widget _buildTopBar(Book book, bool dark) {
-    final theme = Theme.of(context);
-    final palette = ReaderPalette.of(theme, widget.store.prefs);
+    final prefs = widget.store.prefs;
+    final theme = _readerTheme(prefs);
     final chapter = book.chapterAt(_currentPage);
     final bookmarked = book.bookmarkAt(_currentPage) != null;
-    final foreground = palette.isDark
-        ? const Color(0xFFE2E3D9)
-        : theme.colorScheme.onSurface;
+    final foreground = theme.colorScheme.onSurface;
     return Material(
-      color: palette.isDark
-          ? const Color(0xFF1A1D16).withValues(alpha: 0.96)
-          : theme.colorScheme.surface.withValues(alpha: 0.96),
+      color: theme.colorScheme.surface.withValues(alpha: 0.96),
       elevation: 2,
       child: SafeArea(
         bottom: false,
@@ -408,17 +420,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   Widget _buildBottomBar(Book book) {
-    final theme = Theme.of(context);
+    final prefs = widget.store.prefs;
+    final theme = _readerTheme(prefs);
     final maxPage = math.max(1, _pageCount);
     final value = (_sliderValue ?? _currentPage.toDouble())
         .clamp(1.0, maxPage.toDouble())
         .toDouble();
     final compact = theme.textTheme.bodySmall ?? const TextStyle(fontSize: 12);
-    final palette = ReaderPalette.of(theme, widget.store.prefs);
     return Material(
-      color: palette.isDark
-          ? const Color(0xFF1A1D16).withValues(alpha: 0.96)
-          : theme.colorScheme.surface.withValues(alpha: 0.96),
+      color: theme.colorScheme.surface.withValues(alpha: 0.96),
       elevation: 3,
       child: SafeArea(
         top: false,

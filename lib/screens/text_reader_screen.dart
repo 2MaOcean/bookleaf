@@ -75,6 +75,17 @@ class _TextReaderScreenState extends State<TextReaderScreen> {
     }
   }
 
+  /// 阅读底色与外观明暗不一致时，界面元素换成与底色匹配的主题。
+  ThemeData _readerTheme(ReaderPrefs prefs) {
+    final base = Theme.of(context);
+    final palette = ReaderPalette.of(base, prefs);
+    final wantDark = palette.isDark;
+    if ((base.brightness == Brightness.dark) == wantDark) return base;
+    return wantDark
+        ? BookleafTheme.dark(seed: prefs.seedColor)
+        : BookleafTheme.light(seed: prefs.seedColor);
+  }
+
   void _onStore() {
     if (!mounted) return;
     final prefs = widget.store.prefs;
@@ -252,8 +263,9 @@ class _TextReaderScreenState extends State<TextReaderScreen> {
     if (_error != null) {
       return _message(_error!, '请返回书架重试。', showBack: true);
     }
-    final theme = Theme.of(context);
-    final palette = ReaderPalette.of(theme, widget.store.prefs);
+    final prefs = widget.store.prefs;
+    final theme = _readerTheme(prefs);
+    final palette = ReaderPalette.of(Theme.of(context), prefs);
     final foreground = palette.foreground;
     final background = palette.background;
     final pageCount = _pageCount;
@@ -265,9 +277,11 @@ class _TextReaderScreenState extends State<TextReaderScreen> {
         : const <md.Node>[];
     final bookmarked = book.bookmarkAt(_currentPage) != null;
     final chapter = book.chapterAt(_currentPage);
-    return Scaffold(
-      backgroundColor: background,
-      body: SafeArea(
+    return Theme(
+      data: theme,
+      child: Scaffold(
+        backgroundColor: background,
+        body: SafeArea(
         child: Column(
           children: [
             Padding(
@@ -466,6 +480,7 @@ class _TextReaderScreenState extends State<TextReaderScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
