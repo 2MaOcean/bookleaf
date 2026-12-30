@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' show Color;
 
 import 'package:bookleaf/data/library_store.dart';
 import 'package:bookleaf/data/pdf_inspector.dart';
@@ -253,6 +254,45 @@ void main() {
       final prefs = ReaderPrefs.fromJson({'layout': 'unknown', 'themeMode': 3});
       expect(prefs.layout, ReaderLayout.singlePage);
       expect(prefs.themeMode, AppThemeMode.system);
+    });
+
+    test('个性化设置会保存并在重启后恢复', () async {
+      SharedPreferences.setMockInitialValues({});
+      final blobs = _FakeBlobStore();
+      final store = LibraryStore(blobs: blobs);
+      await store.load();
+      store.updatePrefs(
+        const ReaderPrefs(
+          seedColor: Color(0xFF3E6B6B),
+          readerPaper: ReaderPaper.warm,
+          readerTypeface: ReaderTypeface.serif,
+          readerLineHeight: 2.1,
+          shelfSort: ShelfSort.title,
+          shelfView: ShelfView.list,
+        ),
+      );
+      await store.flush();
+      final reopened = LibraryStore(blobs: blobs);
+      await reopened.load();
+      final prefs = reopened.prefs;
+      expect(prefs.seedColor, const Color(0xFF3E6B6B));
+      expect(prefs.readerPaper, ReaderPaper.warm);
+      expect(prefs.readerTypeface, ReaderTypeface.serif);
+      expect(prefs.readerLineHeight, 2.1);
+      expect(prefs.shelfSort, ShelfSort.title);
+      expect(prefs.shelfView, ShelfView.list);
+    });
+
+    test('行距和种子色越界时回退或裁剪', () {
+      final prefs = ReaderPrefs.fromJson({
+        'readerLineHeight': 99,
+        'seedColor': 'ff112233',
+      });
+      expect(prefs.readerLineHeight, ReaderPrefs.maxLineHeight);
+      expect(prefs.seedColor, const Color(0xFF112233));
+      final cleared = const ReaderPrefs(seedColor: Color(0xFF3E6B6B))
+          .copyWith(clearSeedColor: true);
+      expect(cleared.seedColor, isNull);
     });
   });
 

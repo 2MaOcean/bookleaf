@@ -5,6 +5,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../data/library_store.dart';
 import '../models/book.dart';
 import '../models/reader_prefs.dart';
+import '../theme.dart';
 import 'dialogs.dart';
 
 /// 书籍内容面板：PDF 自带目录、自定义章节、书签。
@@ -687,9 +688,32 @@ class _SearchSheetState extends State<SearchSheet> {
 
 /// 阅读设置面板。
 class SettingsSheet extends StatelessWidget {
-  const SettingsSheet({super.key, required this.store});
+  const SettingsSheet({
+    super.key,
+    required this.store,
+    this.showLayout = true,
+    this.showPdfOptions = true,
+    this.showFontSize = false,
+    this.showReaderStyle = false,
+    this.showPaper = false,
+  });
 
   final LibraryStore store;
+
+  /// 只对 PDF 有意义的阅读方式。
+  final bool showLayout;
+
+  /// 只对 PDF 有意义的“夜间图片反色”。
+  final bool showPdfOptions;
+
+  /// 只对文本/Markdown 有意义的字号。
+  final bool showFontSize;
+
+  /// 只对文本/Markdown 有意义的阅读底色、字体与行距。
+  final bool showReaderStyle;
+
+  /// 显示阅读底色（PDF 只改背景，不改字体）。
+  final bool showPaper;
 
   @override
   Widget build(BuildContext context) {
@@ -705,33 +729,35 @@ class SettingsSheet extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('阅读方式', style: theme.textTheme.titleSmall),
-                const SizedBox(height: 8),
-                SegmentedButton<ReaderLayout>(
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(
-                      value: ReaderLayout.continuous,
-                      label: Text('连续'),
-                      icon: Icon(Icons.view_agenda_outlined),
+                if (showLayout) ...[
+                  Text('阅读方式', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 8),
+                  SegmentedButton<ReaderLayout>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(
+                        value: ReaderLayout.continuous,
+                        label: Text('连续'),
+                        icon: Icon(Icons.view_agenda_outlined),
+                      ),
+                      ButtonSegment(
+                        value: ReaderLayout.singlePage,
+                        label: Text('单页'),
+                        icon: Icon(Icons.view_day_outlined),
+                      ),
+                      ButtonSegment(
+                        value: ReaderLayout.facing,
+                        label: Text('双页'),
+                        icon: Icon(Icons.menu_book_outlined),
+                      ),
+                    ],
+                    selected: {prefs.layout},
+                    onSelectionChanged: (selection) => store.updatePrefs(
+                      prefs.copyWith(layout: selection.first),
                     ),
-                    ButtonSegment(
-                      value: ReaderLayout.singlePage,
-                      label: Text('单页'),
-                      icon: Icon(Icons.view_day_outlined),
-                    ),
-                    ButtonSegment(
-                      value: ReaderLayout.facing,
-                      label: Text('双页'),
-                      icon: Icon(Icons.menu_book_outlined),
-                    ),
-                  ],
-                  selected: {prefs.layout},
-                  onSelectionChanged: (selection) => store.updatePrefs(
-                    prefs.copyWith(layout: selection.first),
                   ),
-                ),
-                const SizedBox(height: 20),
+                  const SizedBox(height: 20),
+                ],
                 Text('外观', style: theme.textTheme.titleSmall),
                 const SizedBox(height: 8),
                 SegmentedButton<AppThemeMode>(
@@ -749,15 +775,89 @@ class SettingsSheet extends StatelessWidget {
                     prefs.copyWith(themeMode: selection.first),
                   ),
                 ),
-                const SizedBox(height: 12),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('夜间时图片一并反色'),
-                  subtitle: const Text('适合扫描版 PDF 和漫画'),
-                  value: prefs.invertImages,
-                  onChanged: (value) =>
-                      store.updatePrefs(prefs.copyWith(invertImages: value)),
+                const SizedBox(height: 16),
+                Text('主题色', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                SeedColorPicker(
+                  selected: prefs.seedColor,
+                  onSelected: (color) => store.updatePrefs(
+                    color == null
+                        ? prefs.copyWith(clearSeedColor: true)
+                        : prefs.copyWith(seedColor: color),
+                  ),
                 ),
+                if (showReaderStyle || showPaper) ...[
+                  const SizedBox(height: 20),
+                  Text('阅读底色', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 8),
+                  ReaderPaperSegment(
+                    selected: prefs.readerPaper,
+                    onSelected: (paper) =>
+                        store.updatePrefs(prefs.copyWith(readerPaper: paper)),
+                  ),
+                ],
+                if (showReaderStyle) ...[
+                  const SizedBox(height: 16),
+                  Text('阅读字体', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 8),
+                  ReaderTypefaceSegment(
+                    selected: prefs.readerTypeface,
+                    onSelected: (typeface) => store.updatePrefs(
+                      prefs.copyWith(readerTypeface: typeface),
+                    ),
+                  ),
+                ],
+                if (showFontSize) ...[
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Text('字号', style: theme.textTheme.titleSmall),
+                      const Spacer(),
+                      Text('${prefs.textFontSize.round()}'),
+                    ],
+                  ),
+                  Slider(
+                    value: prefs.textFontSize,
+                    min: ReaderPrefs.minTextFontSize,
+                    max: ReaderPrefs.maxTextFontSize,
+                    divisions:
+                        (ReaderPrefs.maxTextFontSize -
+                                ReaderPrefs.minTextFontSize)
+                            .round(),
+                    onChanged: (value) =>
+                        store.updatePrefs(prefs.copyWith(textFontSize: value)),
+                  ),
+                ],
+                if (showReaderStyle) ...[
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Text('行距', style: theme.textTheme.titleSmall),
+                      const Spacer(),
+                      Text(prefs.readerLineHeight.toStringAsFixed(2)),
+                    ],
+                  ),
+                  Slider(
+                    value: prefs.readerLineHeight,
+                    min: ReaderPrefs.minLineHeight,
+                    max: ReaderPrefs.maxLineHeight,
+                    divisions: 11,
+                    onChanged: (value) => store.updatePrefs(
+                      prefs.copyWith(readerLineHeight: value),
+                    ),
+                  ),
+                ],
+                if (showPdfOptions) ...[
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('夜间时图片一并反色'),
+                    subtitle: const Text('适合扫描版 PDF 和漫画'),
+                    value: prefs.invertImages,
+                    onChanged: (value) =>
+                        store.updatePrefs(prefs.copyWith(invertImages: value)),
+                  ),
+                ],
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('阅读时保持屏幕常亮'),
@@ -771,7 +871,269 @@ class SettingsSheet extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'PDF 和阅读记录只保存在这台设备上。',
+                  '内容和阅读记录只保存在这台设备上。',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 主题色选择：默认橄榄绿加五个预设色。
+class SeedColorPicker extends StatelessWidget {
+  const SeedColorPicker({
+    super.key,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final Color? selected;
+  final ValueChanged<Color?> onSelected;
+
+  static const _names = ['橄榄', '黛青', '湖蓝', '琥珀', '梅紫', '石墨'];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = ReaderPrefs.seedColors;
+    return Wrap(
+      spacing: 12,
+      runSpacing: 10,
+      children: [
+        for (var i = 0; i < colors.length; i++)
+          _SeedSwatch(
+            color: colors[i] == null
+                ? BookleafTheme.seedColor
+                : Color(colors[i]!),
+            label: _names[i],
+            selected:
+                (selected == null && colors[i] == null) ||
+                (selected != null &&
+                    colors[i] != null &&
+                    selected!.toARGB32() == colors[i]),
+            onTap: () =>
+                onSelected(colors[i] == null ? null : Color(colors[i]!)),
+            theme: theme,
+          ),
+      ],
+    );
+  }
+}
+
+class _SeedSwatch extends StatelessWidget {
+  const _SeedSwatch({
+    required this.color,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    required this.theme,
+  });
+
+  final Color color;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final ThemeData theme;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: label,
+      selected: selected,
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: selected
+                  ? theme.colorScheme.onSurface
+                  : Colors.transparent,
+              width: 2.5,
+            ),
+          ),
+          child: selected
+              ? const Icon(Icons.check, color: Colors.white, size: 20)
+              : null,
+        ),
+      ),
+    );
+  }
+}
+
+/// 阅读底色选择。
+class ReaderPaperSegment extends StatelessWidget {
+  const ReaderPaperSegment({
+    super.key,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final ReaderPaper selected;
+  final ValueChanged<ReaderPaper> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return SegmentedButton<ReaderPaper>(
+      showSelectedIcon: false,
+      segments: const [
+        ButtonSegment(value: ReaderPaper.paper, label: Text('纸感')),
+        ButtonSegment(value: ReaderPaper.warm, label: Text('暖黄')),
+        ButtonSegment(value: ReaderPaper.white, label: Text('纯白')),
+        ButtonSegment(value: ReaderPaper.night, label: Text('暗夜')),
+      ],
+      selected: {selected},
+      onSelectionChanged: (selection) => onSelected(selection.first),
+    );
+  }
+}
+
+/// 阅读字体选择。
+class ReaderTypefaceSegment extends StatelessWidget {
+  const ReaderTypefaceSegment({
+    super.key,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final ReaderTypeface selected;
+  final ValueChanged<ReaderTypeface> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return SegmentedButton<ReaderTypeface>(
+      showSelectedIcon: false,
+      segments: const [
+        ButtonSegment(value: ReaderTypeface.system, label: Text('默认')),
+        ButtonSegment(value: ReaderTypeface.serif, label: Text('衬线')),
+        ButtonSegment(value: ReaderTypeface.sans, label: Text('无衬线')),
+      ],
+      selected: {selected},
+      onSelectionChanged: (selection) => onSelected(selection.first),
+    );
+  }
+}
+
+/// 书架设置：排序与视图。
+class ShelfSettingsSheet extends StatelessWidget {
+  const ShelfSettingsSheet({super.key, required this.store});
+
+  final LibraryStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: store,
+      builder: (context, _) {
+        final prefs = store.prefs;
+        final theme = Theme.of(context);
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('书架排序', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                SegmentedButton<ShelfSort>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: ShelfSort.recent,
+                      label: Text('最近阅读'),
+                      icon: Icon(Icons.history),
+                    ),
+                    ButtonSegment(
+                      value: ShelfSort.title,
+                      label: Text('书名'),
+                      icon: Icon(Icons.sort_by_alpha),
+                    ),
+                    ButtonSegment(
+                      value: ShelfSort.imported,
+                      label: Text('导入时间'),
+                      icon: Icon(Icons.schedule),
+                    ),
+                  ],
+                  selected: {prefs.shelfSort},
+                  onSelectionChanged: (selection) => store.updatePrefs(
+                    prefs.copyWith(shelfSort: selection.first),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text('书架视图', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                SegmentedButton<ShelfView>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: ShelfView.grid,
+                      label: Text('网格'),
+                      icon: Icon(Icons.grid_view),
+                    ),
+                    ButtonSegment(
+                      value: ShelfView.list,
+                      label: Text('列表'),
+                      icon: Icon(Icons.view_list),
+                    ),
+                  ],
+                  selected: {prefs.shelfView},
+                  onSelectionChanged: (selection) => store.updatePrefs(
+                    prefs.copyWith(shelfView: selection.first),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Text('外观', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                SegmentedButton<AppThemeMode>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: AppThemeMode.system,
+                      label: Text('跟随系统'),
+                    ),
+                    ButtonSegment(value: AppThemeMode.light, label: Text('日间')),
+                    ButtonSegment(value: AppThemeMode.dark, label: Text('夜间')),
+                  ],
+                  selected: {prefs.themeMode},
+                  onSelectionChanged: (selection) => store.updatePrefs(
+                    prefs.copyWith(themeMode: selection.first),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text('主题色', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                SeedColorPicker(
+                  selected: prefs.seedColor,
+                  onSelected: (color) => store.updatePrefs(
+                    color == null
+                        ? prefs.copyWith(clearSeedColor: true)
+                        : prefs.copyWith(seedColor: color),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text('阅读偏好', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                Text(
+                  '阅读底色、字体、行距和字号在阅读页右上角的「阅读设置」里调整。',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '书架、主题和阅读记录只保存在这台设备上。',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.outline,
                   ),

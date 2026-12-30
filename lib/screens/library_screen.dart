@@ -13,7 +13,9 @@ import '../utils/format.dart';
 import '../widgets/book_cover.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/edit_book_dialog.dart';
+import '../models/reader_prefs.dart';
 import '../widgets/import_dialog.dart';
+import '../widgets/reader_sheets.dart';
 import 'reader_screen.dart';
 import 'text_reader_screen.dart';
 
@@ -76,6 +78,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _progressTitle = null;
     _completed = null;
     _total = null;
+  }
+
+  Future<void> _showShelfSettings() async {
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => ShelfSettingsSheet(store: widget.store),
+    );
   }
 
   void _showMessage(String message) {
@@ -584,6 +597,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           icon: const Icon(Icons.ios_share),
                         ),
                       IconButton(
+                        tooltip: '书架设置',
+                        onPressed: _busy ? null : _showShelfSettings,
+                        icon: const Icon(Icons.tune),
+                      ),
+                      IconButton(
                         tooltip: '导入书籍',
                         onPressed: _busy ? null : _importBooks,
                         icon: _busy
@@ -601,8 +619,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
             body: books.isEmpty
                 ? _EmptyLibrary(onImport: _busy ? null : _importBooks)
+                : widget.store.prefs.shelfView == ShelfView.list
+                ? _buildList(books)
                 : _buildGrid(books),
           ),
+        );
+      },
+    );
+  }
+
+  Widget _buildList(List<Book> books) {
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+      itemCount: books.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        final book = books[index];
+        final selecting = _selecting;
+        return _BookRow(
+          store: widget.store,
+          book: book,
+          selected: selecting && _selected.contains(book.id),
+          selecting: selecting,
+          onTap: () {
+            if (selecting) {
+              _toggleSelection(book.id);
+            } else {
+              _open(book);
+            }
+          },
+          onLongPress: selecting
+              ? null
+              : () => _perform(book, _BookAction.edit),
+          onAction: selecting ? null : (action) => _perform(book, action),
         );
       },
     );
@@ -639,6 +688,158 @@ class _LibraryScreenState extends State<LibraryScreen> {
           onAction: selecting ? null : (action) => _perform(book, action),
         );
       },
+    );
+  }
+}
+
+/// 书架列表视图的一行。
+class _BookRow extends StatelessWidget {
+  const _BookRow({
+    required this.store,
+    required this.book,
+    required this.selected,
+    required this.selecting,
+    required this.onTap,
+    required this.onLongPress,
+    required this.onAction,
+  });
+
+  final LibraryStore store;
+  final Book book;
+  final bool selected;
+  final bool selecting;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final ValueChanged<_BookAction>? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final progress = book.pageCount > 0
+        ? (book.lastPage / book.pageCount).clamp(0.0, 1.0)
+        : null;
+    final prefix = book.format == BookFormat.pdf
+        ? ''
+        : '${book.format.label} · ';
+    final subtitle = book.pageCount > 0
+        ? (book.lastPage > 1
+              ? '读到第 ${book.lastPage} / ${book.pageCount} 页'
+              : '共 ${book.pageCount} 页')
+        : '打开以识别页数';
+    return Card(
+      color: selected ? colorScheme.primaryContainer : null,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(
+                  width: 52,
+                  height: 72,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      BookCover(store: store, book: book),
+                      if (progress != null && progress > 0 && !selecting)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: LinearProgressIndicator(
+                            value: progress,
+                            minHeight: 3,
+                            backgroundColor: Colors.black.withValues(
+                              alpha: 0.25,
+                            ),
+                            color: Colors.white.withValues(alpha: 0.92),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      book.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '$prefix$subtitle · ${formatFileSize(book.fileSize)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (!selecting && onAction != null)
+                PopupMenuButton<_BookAction>(
+                  tooltip: '更多操作',
+                  padding: EdgeInsets.zero,
+                  iconSize: 20,
+                  icon: const Icon(Icons.more_vert),
+                  color: colorScheme.surfaceContainerHigh,
+                  onSelected: onAction,
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(
+                      value: _BookAction.edit,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        leading: Icon(Icons.edit_outlined),
+                        title: Text('编辑书名与封面'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: _BookAction.pageOffset,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        leading: Icon(Icons.numbers),
+                        title: Text('设置页码起点'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: _BookAction.share,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        leading: Icon(Icons.ios_share),
+                        title: Text('分享这本书'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: _BookAction.delete,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        leading: Icon(Icons.delete_outline),
+                        title: Text('删除'),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

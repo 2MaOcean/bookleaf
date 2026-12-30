@@ -37,14 +37,25 @@ List<Widget> buildMarkdownWidgets(
   BuildContext context,
   List<md.Node> nodes, {
   double textScale = 1,
+  double? lineHeight,
+  String? fontFamily,
+  Color? foreground,
+  Color? muted,
 }) {
   final theme = Theme.of(context);
   final colorScheme = theme.colorScheme;
   final base = (theme.textTheme.bodyLarge ?? const TextStyle(fontSize: 16))
-      .copyWith(height: 1.7, fontSize: 17 * textScale);
-  return [
-    for (final node in nodes) ..._block(context, node, base, colorScheme),
-  ];
+      .copyWith(
+        height: lineHeight ?? 1.7,
+        fontSize: 17 * textScale,
+        fontFamily: fontFamily,
+        color: foreground,
+      );
+  final effective = colorScheme.copyWith(
+    onSurface: foreground ?? colorScheme.onSurface,
+    onSurfaceVariant: muted ?? colorScheme.onSurfaceVariant,
+  );
+  return [for (final node in nodes) ..._block(context, node, base, effective)];
 }
 
 List<Widget> _block(

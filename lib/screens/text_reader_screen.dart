@@ -13,6 +13,7 @@ import '../models/book.dart';
 import '../models/reader_prefs.dart';
 import '../theme.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/reader_sheets.dart';
 
 /// 纯文本 / Markdown 阅读器。
 ///
@@ -183,7 +184,15 @@ class _TextReaderScreenState extends State<TextReaderScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => _TextSettingsSheet(store: widget.store),
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => SettingsSheet(
+        store: widget.store,
+        showLayout: false,
+        showPdfOptions: false,
+        showFontSize: true,
+        showReaderStyle: true,
+      ),
     );
   }
 
@@ -243,12 +252,10 @@ class _TextReaderScreenState extends State<TextReaderScreen> {
     if (_error != null) {
       return _message(_error!, '请返回书架重试。', showBack: true);
     }
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final theme = Theme.of(context);
-    final foreground = theme.colorScheme.onSurface;
-    final background = dark
-        ? BookleafTheme.readerDark
-        : BookleafTheme.readerLight;
+    final palette = ReaderPalette.of(theme, widget.store.prefs);
+    final foreground = palette.foreground;
+    final background = palette.background;
     final pageCount = _pageCount;
     final pageText = _markdown
         ? ''
@@ -282,6 +289,7 @@ class _TextReaderScreenState extends State<TextReaderScreen> {
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w600,
+                            color: foreground,
                           ),
                         ),
                         if (chapter != null)
@@ -290,7 +298,7 @@ class _TextReaderScreenState extends State<TextReaderScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.outline,
+                              color: palette.muted,
                             ),
                           ),
                       ],
@@ -383,13 +391,22 @@ class _TextReaderScreenState extends State<TextReaderScreen> {
                               context,
                               markdownNodes,
                               textScale: _fontSize / 17,
+                              lineHeight: widget.store.prefs.readerLineHeight,
+                              fontFamily: BookleafTheme.readerFontFamily(
+                                widget.store.prefs.readerTypeface,
+                              ),
+                              foreground: foreground,
+                              muted: palette.muted,
                             ),
                           )
                         : Text(
                             pageText,
                             style: theme.textTheme.bodyLarge?.copyWith(
                               fontSize: _fontSize,
-                              height: 1.75,
+                              height: widget.store.prefs.readerLineHeight,
+                              fontFamily: BookleafTheme.readerFontFamily(
+                                widget.store.prefs.readerTypeface,
+                              ),
                               color: foreground,
                             ),
                           ),
@@ -400,7 +417,10 @@ class _TextReaderScreenState extends State<TextReaderScreen> {
             Container(
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
               decoration: BoxDecoration(
-                color: theme.colorScheme.surface.withValues(alpha: 0.86),
+                color: Color.alphaBlend(
+                  theme.colorScheme.surface.withValues(alpha: 0.86),
+                  background,
+                ),
                 border: Border(
                   top: BorderSide(
                     color: theme.colorScheme.outlineVariant.withValues(
@@ -486,85 +506,6 @@ class _TextReaderScreenState extends State<TextReaderScreen> {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// 文本阅读设置：主题和字号。
-class _TextSettingsSheet extends StatelessWidget {
-  const _TextSettingsSheet({required this.store});
-
-  final LibraryStore store;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: store,
-      builder: (context, _) {
-        final prefs = store.prefs;
-        final theme = Theme.of(context);
-        return SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('外观', style: theme.textTheme.titleSmall),
-                const SizedBox(height: 8),
-                SegmentedButton<AppThemeMode>(
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(
-                      value: AppThemeMode.system,
-                      label: Text('跟随系统'),
-                    ),
-                    ButtonSegment(value: AppThemeMode.light, label: Text('日间')),
-                    ButtonSegment(value: AppThemeMode.dark, label: Text('夜间')),
-                  ],
-                  selected: {prefs.themeMode},
-                  onSelectionChanged: (selection) => store.updatePrefs(
-                    prefs.copyWith(themeMode: selection.first),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Text('字号', style: theme.textTheme.titleSmall),
-                    const Spacer(),
-                    Text('${prefs.textFontSize.round()}'),
-                  ],
-                ),
-                Slider(
-                  value: prefs.textFontSize,
-                  min: ReaderPrefs.minTextFontSize,
-                  max: ReaderPrefs.maxTextFontSize,
-                  divisions:
-                      (ReaderPrefs.maxTextFontSize -
-                              ReaderPrefs.minTextFontSize)
-                          .round(),
-                  onChanged: (value) =>
-                      store.updatePrefs(prefs.copyWith(textFontSize: value)),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('阅读时保持屏幕常亮'),
-                  value: prefs.keepAwake,
-                  onChanged: (value) =>
-                      store.updatePrefs(prefs.copyWith(keepAwake: value)),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '文本内容只保存在这台设备上，分享时请自行确认版权。',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.outline,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
     );
   }
 }

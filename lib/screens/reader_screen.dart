@@ -194,11 +194,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
         ],
       );
     }
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final palette = ReaderPalette.of(Theme.of(context), widget.store.prefs);
+    final dark = palette.isDark;
     return Scaffold(
-      backgroundColor: dark
-          ? BookleafTheme.readerDark
-          : BookleafTheme.readerLight,
+      backgroundColor: palette.background,
       body: Stack(
         children: [
           Positioned.fill(child: _buildViewer(book, dark)),
@@ -294,11 +293,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   Widget _buildTopBar(Book book, bool dark) {
     final theme = Theme.of(context);
+    final palette = ReaderPalette.of(theme, widget.store.prefs);
     final chapter = book.chapterAt(_currentPage);
     final bookmarked = book.bookmarkAt(_currentPage) != null;
-    final foreground = theme.colorScheme.onSurface;
+    final foreground = palette.isDark
+        ? const Color(0xFFE2E3D9)
+        : theme.colorScheme.onSurface;
     return Material(
-      color: theme.colorScheme.surface.withValues(alpha: 0.96),
+      color: palette.isDark
+          ? const Color(0xFF1A1D16).withValues(alpha: 0.96)
+          : theme.colorScheme.surface.withValues(alpha: 0.96),
       elevation: 2,
       child: SafeArea(
         bottom: false,
@@ -410,8 +414,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
         .clamp(1.0, maxPage.toDouble())
         .toDouble();
     final compact = theme.textTheme.bodySmall ?? const TextStyle(fontSize: 12);
+    final palette = ReaderPalette.of(theme, widget.store.prefs);
     return Material(
-      color: theme.colorScheme.surface.withValues(alpha: 0.96),
+      color: palette.isDark
+          ? const Color(0xFF1A1D16).withValues(alpha: 0.96)
+          : theme.colorScheme.surface.withValues(alpha: 0.96),
       elevation: 3,
       child: SafeArea(
         top: false,
@@ -534,6 +541,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   PdfViewerParams _buildParams(ReaderPrefs prefs, bool dark) {
+    final palette = ReaderPalette.of(Theme.of(context), prefs);
     final layout = switch (prefs.layout) {
       ReaderLayout.continuous => const SequentialPagesLayout(
         fitMode: PdfFitMode.fill,
@@ -550,9 +558,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       paging: prefs.layout == ReaderLayout.continuous
           ? null
           : const PdfPaging(),
-      backgroundColor: dark
-          ? BookleafTheme.readerDark
-          : BookleafTheme.readerLight,
+      backgroundColor: palette.background,
       darkMode: dark
           ? PdfDarkModeSettings(excludeImages: !prefs.invertImages)
           : null,
@@ -968,7 +974,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      builder: (context) => SettingsSheet(store: widget.store),
+      builder: (context) => SettingsSheet(store: widget.store, showPaper: true),
     );
   }
 }

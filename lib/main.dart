@@ -60,11 +60,12 @@ class _BookleafAppState extends State<BookleafApp> {
 
   @override
   Widget build(BuildContext context) {
+    final seed = widget.store.prefs.seedColor;
     return MaterialApp(
       title: '书页',
       debugShowCheckedModeBanner: false,
-      theme: BookleafTheme.light(),
-      darkTheme: BookleafTheme.dark(),
+      theme: BookleafTheme.light(seed: seed),
+      darkTheme: BookleafTheme.dark(seed: seed),
       themeMode: _themeMode,
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: const [Locale('zh', 'CN'), Locale('en')],

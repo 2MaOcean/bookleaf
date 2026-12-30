@@ -141,7 +141,14 @@ class LibraryStore extends ChangeNotifier {
   }
 
   void _sortBooks() {
-    _books.sort((a, b) => b.lastOpenedAt.compareTo(a.lastOpenedAt));
+    switch (_prefs.shelfSort) {
+      case ShelfSort.recent:
+        _books.sort((a, b) => b.lastOpenedAt.compareTo(a.lastOpenedAt));
+      case ShelfSort.title:
+        _books.sort((a, b) => a.title.compareTo(b.title));
+      case ShelfSort.imported:
+        _books.sort((a, b) => b.importedAt.compareTo(a.importedAt));
+    }
   }
 
   void _persistBooks() {
@@ -647,7 +654,12 @@ class LibraryStore extends ChangeNotifier {
   // ----- 阅读偏好 -----
 
   void updatePrefs(ReaderPrefs prefs) {
+    final sortChanged = prefs.shelfSort != _prefs.shelfSort;
     _prefs = prefs;
+    if (sortChanged) {
+      _sortBooks();
+      _persistBooks();
+    }
     _persistPrefs();
     notifyListeners();
   }

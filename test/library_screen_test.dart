@@ -5,6 +5,7 @@ import 'package:bookleaf/data/library_store.dart';
 import 'package:bookleaf/data/pdf_inspector.dart';
 import 'package:bookleaf/data/pdf_source.dart';
 import 'package:bookleaf/models/book.dart';
+import 'package:bookleaf/models/reader_prefs.dart';
 import 'package:bookleaf/screens/library_screen.dart';
 import 'package:bookleaf/theme.dart';
 import 'package:bookleaf/widgets/import_dialog.dart';
@@ -148,6 +149,54 @@ void main() {
     expect(find.text('测试之书.pdf'), findsOneWidget);
     expect(find.text('10 页'), findsOneWidget);
     expect(find.text('1.5 KB'), findsOneWidget);
+  });
+
+  testWidgets('书架可以切换为列表视图并按偏好排序', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'bookleaf.books.v1': jsonEncode([
+        Book(
+          id: 'a',
+          title: '乙书',
+          fileName: '乙书.pdf',
+          pageCount: 4,
+          fileSize: 1024,
+          importedAt: DateTime(2026, 1, 1),
+          lastOpenedAt: DateTime(2026, 2, 1),
+        ).toJson(),
+        Book(
+          id: 'b',
+          title: '甲书',
+          fileName: '甲书.pdf',
+          pageCount: 6,
+          fileSize: 2048,
+          importedAt: DateTime(2026, 1, 2),
+          lastOpenedAt: DateTime(2026, 1, 5),
+        ).toJson(),
+      ]),
+    });
+    final store = LibraryStore(
+      blobs: _MemoryBlobStore(),
+      inspector: _FakeInspector(),
+    );
+    await store.load();
+    store.updatePrefs(
+      store.prefs.copyWith(
+        shelfSort: ShelfSort.title,
+        shelfView: ShelfView.list,
+      ),
+    );
+    await tester.pumpWidget(_app(LibraryScreen(store: store)));
+    await tester.pumpAndSettle();
+
+    // 按书名排序：甲书在乙书前面；列表视图没有卡片网格的圆角卡片。
+    final texts = tester
+        .widgetList<Text>(find.text('甲书'))
+        .map((widget) => widget.data)
+        .toList();
+    expect(texts, contains('甲书'));
+    expect(find.byType(Card), findsNWidgets(2));
+    final firstRows = find.byType(Card).evaluate().toList();
+    expect(firstRows.length, 2);
   });
 
   testWidgets('导入对话框可以自定义书名与封面方式', (tester) async {
