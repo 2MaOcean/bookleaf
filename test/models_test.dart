@@ -8,6 +8,7 @@ import 'package:bookleaf/data/pdf_inspector.dart';
 import 'package:bookleaf/data/pdf_source.dart';
 import 'package:bookleaf/models/book.dart';
 import 'package:bookleaf/models/reader_prefs.dart';
+import 'package:bookleaf/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -230,6 +231,39 @@ void main() {
       final chapter = Chapter.fromJson({'id': 'c', 'page': 2, 'level': 1});
       expect(chapter.isSection, isTrue);
       expect(chapter.copyWith(page: 5).page, 5);
+    });
+  });
+
+  group('主题与阅读底色', () {
+    test('种子色会改变主题主色', () {
+      final olive = BookleafTheme.light();
+      final teal = BookleafTheme.light(seed: const Color(0xFF3E6B6B));
+      expect(teal.colorScheme.primary, isNot(olive.colorScheme.primary));
+      expect(
+        BookleafTheme.dark(seed: const Color(0xFF3E6B6B)).colorScheme.primary,
+        isNot(BookleafTheme.dark().colorScheme.primary),
+      );
+    });
+
+    test('阅读底色随外观明暗变化，暗夜底色始终是深色', () {
+      final light = BookleafTheme.light();
+      final dark = BookleafTheme.dark();
+      final paperLight = ReaderPalette.of(light, const ReaderPrefs());
+      expect(paperLight.background, BookleafTheme.readerLight);
+      expect(paperLight.isDark, isFalse);
+      final warm = ReaderPalette.of(
+        light,
+        const ReaderPrefs(readerPaper: ReaderPaper.warm),
+      );
+      expect(warm.background, isNot(paperLight.background));
+      final night = ReaderPalette.of(
+        light,
+        const ReaderPrefs(readerPaper: ReaderPaper.night),
+      );
+      expect(night.isDark, isTrue);
+      final paperDark = ReaderPalette.of(dark, const ReaderPrefs());
+      expect(paperDark.background, BookleafTheme.readerDark);
+      expect(paperDark.isDark, isTrue);
     });
   });
 
