@@ -1456,7 +1456,7 @@
 
   function attachSwipe(stage) {
     var startX = 0, startY = 0, startAt = 0, tracking = false, pointerId = null;
-    var startScrollLeft = 0, panning = false;
+    var startScrollLeft = 0;
     stage.addEventListener('pointerdown', function (event) {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       if (dialogEl || sheetEl || menuEl) return;
@@ -1468,7 +1468,6 @@
       startY = event.clientY;
       startAt = Date.now();
       startScrollLeft = stage.scrollLeft;
-      panning = false;
     });
     // 放大后的 PDF 超出阅读区宽度时，横向拖动先滚动画布，滚到边缘再翻转。
     stage.addEventListener('pointermove', function (event) {
@@ -1477,7 +1476,6 @@
       var dx = event.clientX - startX;
       var dy = event.clientY - startY;
       if (Math.abs(dx) < Math.abs(dy) * 1.2) return;
-      panning = true;
       stage.scrollLeft = startScrollLeft - dx;
     });
     stage.addEventListener('pointerup', function (event) {
@@ -1490,7 +1488,6 @@
       var dx = event.clientX - startX;
       var dy = event.clientY - startY;
       var elapsed = Math.max(1, Date.now() - startAt);
-      panning = false;
       if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4 || Math.abs(dy) > 80) return;
       if (elapsed > 800 && Math.abs(dx) < 120) return;
       // 放大后的画布从中间开始拖动时只平移；已经贴到边缘还继续拖才翻页。
@@ -1504,7 +1501,6 @@
     stage.addEventListener('pointercancel', function () {
       tracking = false;
       pointerId = null;
-      panning = false;
     });
   }
 
