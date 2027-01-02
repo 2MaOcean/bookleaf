@@ -8,6 +8,7 @@ import 'package:bookleaf/data/share_html.dart';
 import 'package:bookleaf/data/text_decoder.dart';
 import 'package:bookleaf/data/text_pager.dart';
 import 'package:bookleaf/models/book.dart';
+import 'package:bookleaf/models/reader_prefs.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -88,6 +89,21 @@ class _FakeInspector implements PdfInspector {
     PdfSource source, {
     bool withCover = false,
   }) async => const PdfInspection(pageCount: 5);
+}
+
+List<Object?> _booksJson(String html) {
+  final match = RegExp(
+    r'''<script\b[^>]*\bid\s*=\s*["']bookleaf-books["'][^>]*>([\s\S]*?)</script\s*>''',
+  ).firstMatch(html);
+  return jsonDecode(match!.group(1)!) as List<Object?>;
+}
+
+Map<String, dynamic>? _prefsJson(String html) {
+  final match = RegExp(
+    r'''<script\b[^>]*\bid\s*=\s*["']bookleaf-prefs["'][^>]*>([\s\S]*?)</script\s*>''',
+  ).firstMatch(html);
+  if (match == null) return null;
+  return jsonDecode(match.group(1)!) as Map<String, dynamic>;
 }
 
 Future<LibraryStore> _storeWith(
@@ -376,6 +392,191 @@ void main() {
         shareFileName('', DateTime(2026, 1, 2)),
         'bookleaf-分享-20260102.html',
       );
+    });
+  });
+
+  group('分享选项', () {
+    late _MemoryBlobStore blobs;
+    late LibraryStore store;
+    final date = DateTime(2026, 1, 1);
+    const coverBytes = [137, 80, 78, 71, 13, 10, 26, 10];
+
+    setUp(() async {
+      blobs = _MemoryBlobStore();
+      final txt = Uint8List.fromList(utf8.encode('纯文本内容'));
+      final books = [
+        Book(
+          id: 'txt-id',
+          title: '文本',
+          fileName: '文本.txt',
+          format: BookFormat.text,
+          pageCount: 1,
+          fileSize: txt.length,
+          importedAt: date,
+          lastOpenedAt: date,
+          lastPage: 2,
+          pageOffset: 3,
+          coverUpdatedAt: date,
+          bookmarks: [
+            Bookmark(id: 'mark-1', page: 1, title: '第一章', createdAt: date),
+          ],
+          chapters: [Chapter(id: 'chapter-1', title: '开始', page: 1, level: 1)],
+        ),
+        Book(
+          id: 'plain-id',
+          title: '干净',
+          fileName: '干净.txt',
+          format: BookFormat.text,
+          pageCount: 1,
+          fileSize: txt.length,
+          importedAt: date,
+          lastOpenedAt: date,
+        ),
+      ];
+      blobs.files['txt-id'] = PdfSource(bytes: txt);
+      blobs.files['plain-id'] = PdfSource(bytes: txt);
+      blobs.covers['txt-id'] = Uint8List.fromList(coverBytes);
+      store = await _storeWith(books, blobs);
+      store.updatePrefs(store.prefs.copyWith(themeMode: AppThemeMode.dark));
+    });
+
+    test('关闭选项时书签、章节、进度、封面和外观都不导出', () async {
+      final bytes = await _readAll(
+        buildShareHtmlStream(store, const [
+          'txt-id',
+        ], options: ShareOptions.minimal),
+      );
+      final html = utf8.decode(bytes);
+      final entry = _booksJson(html).single as Map<String, dynamic>;
+      expect(entry.containsKey('bookmarks'), isFalse);
+      expect(entry.containsKey('chapters'), isFalse);
+      expect(entry.containsKey('pageOffset'), isFalse);
+      expect(entry.containsKey('lastPage'), isFalse);
+      expect(entry.containsKey('cover'), isFalse);
+      expect(_prefsJson(html), isNull);
+      expect(entry['data'], isNotEmpty);
+    });
+
+    test('默认导出书签、章节、进度和外观', () async {
+      final bytes = await _readAll(
+        buildShareHtmlStream(store, const ['txt-id']),
+      );
+      final html = utf8.decode(bytes);
+      final entry = _booksJson(html).single as Map<String, dynamic>;
+      expect(entry.containsKey('bookmarks'), isTrue);
+      expect(entry.containsKey('chapters'), isTrue);
+      expect(entry['pageOffset'], 3);
+      expect(entry['lastPage'], 2);
+      final prefs = _prefsJson(html);
+      expect(prefs, isNotNull);
+      expect(prefs!['themeMode'], 'dark');
+    });
+
+    test('封面以 data URI 导出，解析时回落为字节', () async {
+      final bytes = await _readAll(
+        buildShareHtmlStream(store, const ['txt-id']),
+      );
+      final html = utf8.decode(bytes);
+      final entry = _booksJson(html).single as Map<String, dynamic>;
+      expect(entry['cover'], startsWith('data:image/png;base64,'));
+      final shared = parseShareHtml(html);
+      expect(shared.single.cover, isNotNull);
+      expect(shared.single.cover!.first, 137);
+    });
+
+    test('解析分享文件能恢复章节、书签和页码进度', () async {
+      final bytes = await _readAll(
+        buildShareHtmlStream(store, const [
+          'txt-id',
+        ], options: const ShareOptions(readerPrefs: false)),
+      );
+      final shared = parseShareHtml(utf8.decode(bytes)).single;
+      expect(shared.bookmarks.single.title, '第一章');
+      expect(shared.bookmarks.single.page, 1);
+      expect(shared.chapters.single.title, '开始');
+      expect(shared.chapters.single.level, 1);
+      expect(shared.pageOffset, 3);
+      expect(shared.lastPage, 2);
+      expect(shared.cover, isNotNull);
+    });
+
+    test('没有可选内容的书在默认选项下不写空字段', () async {
+      final html = utf8.decode(
+        await _readAll(buildShareHtmlStream(store, const ['plain-id'])),
+      );
+      final entry = _booksJson(html).single as Map<String, dynamic>;
+      expect(entry.containsKey('bookmarks'), isFalse);
+      expect(entry.containsKey('chapters'), isFalse);
+      expect(entry['pageOffset'], 0);
+      expect(entry['lastPage'], 1);
+      expect(entry.containsKey('cover'), isFalse);
+    });
+  });
+
+  group('分享信息导入', () {
+    test('导入后恢复书签、章节、页码起点、进度和封面', () async {
+      final date = DateTime(2026, 1, 1);
+      final txt = Uint8List.fromList(utf8.encode('内容'));
+      final blobs = _MemoryBlobStore();
+      final source = await _storeWith([
+        Book(
+          id: 'src',
+          title: '来源',
+          fileName: '来源.txt',
+          format: BookFormat.text,
+          pageCount: 3,
+          fileSize: txt.length,
+          importedAt: date,
+          lastOpenedAt: date,
+          lastPage: 2,
+          pageOffset: 5,
+          coverUpdatedAt: date,
+          bookmarks: [Bookmark(id: 'b', page: 2, title: '这里', createdAt: date)],
+          chapters: [Chapter(id: 'c', title: '章节', page: 2, level: 1)],
+        ),
+      ], blobs);
+      blobs.files['src'] = PdfSource(bytes: txt);
+      blobs.covers['src'] = Uint8List.fromList([137, 80, 78, 71, 1, 2, 3, 4]);
+      final html = utf8.decode(
+        await _readAll(buildShareHtmlStream(source, const ['src'])),
+      );
+      final shared = parseShareHtml(html).single;
+
+      final targetBlobs = _MemoryBlobStore();
+      SharedPreferences.setMockInitialValues({});
+      final target = LibraryStore(blobs: targetBlobs);
+      await target.load();
+      final result = await target.importFile(
+        shared.bytes,
+        shared.fileName,
+        format: shared.format,
+        title: shared.cleanTitle,
+        autoCover: false,
+      );
+      await target.applySharedInfo(
+        result.book.id,
+        pageOffset: shared.pageOffset,
+        lastPage: shared.lastPage,
+        chapters: shared.chapters,
+        bookmarks: shared.bookmarks,
+        cover: shared.cover,
+      );
+      final book = target.bookById(result.book.id)!;
+      expect(book.pageOffset, 5);
+      expect(book.lastPage, 2);
+      expect(book.chapters.single.title, '章节');
+      expect(book.chapters.single.level, 1);
+      expect(book.bookmarks.single.title, '这里');
+      expect(book.coverUpdatedAt, isNotNull);
+      expect(targetBlobs.covers[book.id], isNotNull);
+
+      // 分享文件没有进度/书签时不会改动已有的值。
+      await target.applySharedInfo(book.id, pageOffset: 0, lastPage: 1);
+      final unchanged = target.bookById(book.id)!;
+      expect(unchanged.pageOffset, 5);
+      expect(unchanged.lastPage, 2);
+      expect(unchanged.chapters.length, 1);
+      expect(unchanged.bookmarks.length, 1);
     });
   });
 

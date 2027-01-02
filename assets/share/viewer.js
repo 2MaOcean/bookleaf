@@ -38,20 +38,85 @@
     if (!holder) return;
     try {
       var raw = JSON.parse(holder.textContent || '[]');
-      if (Array.isArray(raw)) books = raw.filter(function (b) { return b && typeof b.title === 'string'; });
+      if (Array.isArray(raw)) {
+        books = raw.filter(function (b) { return b && typeof b.title === 'string'; });
+        // 旧版分享文件没有 id，本机进度按标题和文件名区分书本。
+        books.forEach(function (book) {
+          if (!book.id) book.id = 'legacy:' + book.title + '|' + (book.fileName || '');
+        });
+      }
     } catch (e) { books = []; }
   })();
 
   var STORE_KEY = 'bookleaf-share-ui.v1';
-  var settings = { theme: '', fontSize: 17, offsets: {}, bookmarks: {}, progress: {} };
+  var DEFAULT_SEED = '5b6b4a';
+  var settings = {
+    theme: '',
+    fontSize: 17,
+    lineHeight: 1.75,
+    seedColor: DEFAULT_SEED,
+    readerPaper: 'paper',
+    readerTypeface: 'system',
+    invertImages: false,
+    offsets: {},
+    bookmarks: {},
+    progress: {}
+  };
+
+  function seedKey(value) {
+    if (typeof value === 'number') {
+      var hex = (value >>> 0).toString(16);
+      while (hex.length < 8) hex = '0' + hex;
+      return hex.slice(2);
+    }
+    if (typeof value === 'string') {
+      var text = value.replace('#', '').toLowerCase();
+      if (text.length === 8) text = text.slice(2);
+      return text || DEFAULT_SEED;
+    }
+    return DEFAULT_SEED;
+  }
+  function validPaper(value) {
+    return value === 'paper' || value === 'warm' || value === 'white' || value === 'night';
+  }
+  function validTypeface(value) {
+    return value === 'system' || value === 'serif' || value === 'sans';
+  }
+  /// 分享文件里带的阅读外观作为初始值；本机改过的设置优先。
   (function loadSettings() {
+    var holder = document.getElementById('bookleaf-prefs');
+    if (holder) {
+      try {
+        var embedded = JSON.parse(holder.textContent || 'null');
+        if (embedded && typeof embedded === 'object') {
+          if (embedded.themeMode === 'light' || embedded.themeMode === 'dark') {
+            settings.theme = embedded.themeMode;
+          }
+          if (typeof embedded.textFontSize === 'number') {
+            settings.fontSize = clamp(embedded.textFontSize, 13, 28);
+          }
+          if (typeof embedded.readerLineHeight === 'number') {
+            settings.lineHeight = clamp(embedded.readerLineHeight, 1.3, 2.4);
+          }
+          if (embedded.seedColor !== undefined) settings.seedColor = seedKey(embedded.seedColor);
+          if (validPaper(embedded.readerPaper)) settings.readerPaper = embedded.readerPaper;
+          if (validTypeface(embedded.readerTypeface)) settings.readerTypeface = embedded.readerTypeface;
+          if (typeof embedded.invertImages === 'boolean') settings.invertImages = embedded.invertImages;
+        }
+      } catch (e) { /* 忽略损坏的内嵌设置 */ }
+    }
     try {
       var raw = localStorage.getItem(STORE_KEY);
       if (!raw) return;
       var parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        if (parsed.theme === 'light' || parsed.theme === 'dark') settings.theme = parsed.theme;
+        if (parsed.theme === 'light' || parsed.theme === 'dark' || parsed.theme === '') settings.theme = parsed.theme;
         if (typeof parsed.fontSize === 'number') settings.fontSize = clamp(parsed.fontSize, 13, 28);
+        if (typeof parsed.lineHeight === 'number') settings.lineHeight = clamp(parsed.lineHeight, 1.3, 2.4);
+        if (typeof parsed.seedColor === 'string') settings.seedColor = parsed.seedColor;
+        if (validPaper(parsed.readerPaper)) settings.readerPaper = parsed.readerPaper;
+        if (validTypeface(parsed.readerTypeface)) settings.readerTypeface = parsed.readerTypeface;
+        if (typeof parsed.invertImages === 'boolean') settings.invertImages = parsed.invertImages;
         if (parsed.offsets && typeof parsed.offsets === 'object') settings.offsets = parsed.offsets;
         if (parsed.bookmarks && typeof parsed.bookmarks === 'object') settings.bookmarks = parsed.bookmarks;
         if (parsed.progress && typeof parsed.progress === 'object') settings.progress = parsed.progress;
@@ -62,20 +127,119 @@
     try { localStorage.setItem(STORE_KEY, JSON.stringify(settings)); } catch (e) { /* 隐私模式下忽略 */ }
   }
 
-  /* ============ 主题 ============ */
+  /* ============ 主题与阅读外观 ============ */
 
-  function effectiveDark() {
+  function appIsDark() {
     if (settings.theme === 'dark') return true;
     if (settings.theme === 'light') return false;
     return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   }
-  function applyTheme() {
+  function paletteFor(dark) {
+    var all = window.BOOKLEAF_PALETTES || {};
+    var group = all[settings.seedColor] || all[DEFAULT_SEED] || {};
+    return group[dark ? 'dark' : 'light'] || {};
+  }
+  /// 按 App 的 ReaderPalette 计算阅读底色、正文色和次要文字色。
+  function readerPaperColors(paper) {
+    var dark = appIsDark();
+    var palette = paletteFor(dark);
+    switch (paper) {
+      case 'warm':
+        return {
+          background: dark ? '#1e1a13' : '#f3e7cc',
+          foreground: dark ? '#e8e1d2' : '#2a2519',
+          muted: dark ? '#b2a993' : '#6b6350',
+          dark: dark
+        };
+      case 'white':
+        return {
+          background: dark ? '#101210' : '#ffffff',
+          foreground: dark ? '#e2e3d9' : '#1a1d16',
+          muted: dark ? '#b8bcae' : '#5a5f52',
+          dark: dark
+        };
+      case 'night':
+        return {
+          background: '#0a0b09',
+          foreground: '#d6d8cd',
+          muted: '#8e9285',
+          dark: true
+        };
+      default:
+        return {
+          background: dark ? '#0e1012' : '#e7e2d7',
+          foreground: palette.onSurface || (dark ? '#e2e3d9' : '#1a1d16'),
+          muted: palette.onSurfaceVariant || (dark ? '#c4c8ba' : '#44483e'),
+          dark: dark
+        };
+    }
+  }
+  function readerIsDark() { return readerPaperColors(settings.readerPaper).dark; }
+  function uiIsDark() {
+    if (typeof state !== 'undefined' && state.view === 'reader') return readerIsDark();
+    return appIsDark();
+  }
+  function readerFontStack(typeface) {
+    if (typeface === 'serif') {
+      return '"Noto Serif SC", "Songti SC", "SimSun", Georgia, serif';
+    }
+    if (typeface === 'sans') {
+      return '"Roboto", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif';
+    }
+    return '"Roboto", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif';
+  }
+  var PALETTE_VARS = {
+    primary: '--primary',
+    onPrimary: '--on-primary',
+    primaryContainer: '--primary-container',
+    onPrimaryContainer: '--on-primary-container',
+    secondaryContainer: '--secondary-container',
+    onSecondaryContainer: '--on-secondary-container',
+    surface: '--surface',
+    surfaceLowest: '--surface-lowest',
+    surfaceLow: '--surface-low',
+    surfaceC: '--surface-c',
+    surfaceHigh: '--surface-high',
+    surfaceHighest: '--surface-highest',
+    onSurface: '--on-surface',
+    onSurfaceVariant: '--on-surface-variant',
+    outline: '--outline',
+    outlineVariant: '--outline-variant',
+    error: '--error',
+    errorContainer: '--error-container',
+    onErrorContainer: '--on-error-container',
+    inverseSurface: '--inverse-surface',
+    onInverseSurface: '--on-inverse-surface'
+  };
+  function applyPalette(palette) {
     var root = document.documentElement;
-    if (settings.theme) root.dataset.theme = settings.theme;
-    else delete root.dataset.theme;
+    for (var key in PALETTE_VARS) {
+      if (palette && palette[key]) root.style.setProperty(PALETTE_VARS[key], palette[key]);
+    }
+  }
+  /// 阅读区的底色、字色、字体和行距覆盖在阅读区上，不改变书架外观。
+  function applyReaderStyle() {
+    if (!state || !state.stage) return;
+    var colors = readerPaperColors(settings.readerPaper);
+    var stage = state.stage;
+    stage.style.background = colors.background;
+    stage.style.color = colors.foreground;
+    stage.style.setProperty('--on-surface', colors.foreground);
+    stage.style.setProperty('--on-surface-variant', colors.muted);
+    stage.style.setProperty('--reader-font', readerFontStack(settings.readerTypeface));
+    stage.style.setProperty('--lh', String(settings.lineHeight));
+  }
+  function applyTheme() {
+    var dark = uiIsDark();
+    var root = document.documentElement;
+    root.dataset.theme = dark ? 'dark' : 'light';
+    applyPalette(paletteFor(dark));
     root.style.setProperty('--fs', settings.fontSize + 'px');
+    root.style.setProperty('--lh', String(settings.lineHeight));
+    root.style.setProperty('--reader-font', readerFontStack(settings.readerTypeface));
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', effectiveDark() ? '#191B18' : '#F6F2E8');
+    if (meta) meta.setAttribute('content', dark ? '#191B18' : '#F6F2E8');
+    applyReaderStyle();
   }
   if (window.matchMedia) {
     try {
@@ -390,7 +554,10 @@
         cover.appendChild(el('span', 'initial', initial));
       }
       var pages = pageCountOf(book);
-      var last = clamp(book.lastPage || 1, 1, Math.max(1, pages));
+      var saved = settings.progress[book.id];
+      var last = clamp(typeof saved === 'number' ? saved : (book.lastPage || 1), 1, Math.max(1, pages));
+      var shelfOffset = typeof settings.offsets[book.id] === 'number'
+        ? settings.offsets[book.id] : (book.pageOffset || 0);
       if (pages > 0 && last > 1) {
         var progress = el('div', 'progress');
         var bar = el('i');
@@ -402,7 +569,7 @@
       info.appendChild(el('div', 't', book.title));
       var prefix = book.format === 'pdf' ? '' : formatLabel(book) + ' · ';
       var where = pages > 0
-        ? (last > 1 ? '读到第 ' + last + ' / ' + pages + ' 页' : '共 ' + pages + ' 页')
+        ? (last > 1 ? '读到第 ' + (last + shelfOffset) + ' / ' + (pages + shelfOffset) + ' 页' : '共 ' + pages + ' 页')
         : '内容未分页';
       info.appendChild(el('div', 's', prefix + where + ' · ' + formatFileSize(book.size)));
       card.appendChild(cover);
@@ -453,7 +620,9 @@
       var exists = state.localMarks.some(function (other) { return other.page === mark.page; });
       if (!exists) state.localMarks.push({ page: mark.page, title: mark.title || ('第 ' + labelOfStatic(book, mark.page) + ' 页') });
     });
-    state.page = clamp(settings.progress[book.id] || 1, 1, Math.max(1, pageCountOf(book) || 1));
+    var savedPage = settings.progress[book.id];
+    if (typeof savedPage !== 'number') savedPage = book.lastPage;
+    state.page = clamp(savedPage || 1, 1, Math.max(1, pageCountOf(book) || 1));
     document.title = book.title + ' · 书页分享';
     app.innerHTML = '';
     var topbar = el('header', 'topbar');
@@ -487,7 +656,9 @@
     state.subtitle = subtitle;
     state.markBtn = mark;
     more.addEventListener('click', function () { openReaderMenu(more); });
+    attachSwipe(stage);
     mark.addEventListener('click', toggleBookmark);
+    applyTheme();
 
     if (book.format === 'pdf') openPdf(book);
     else openPaged(book);
@@ -683,54 +854,138 @@
     var book = cur();
     if (!book) return;
     var isPdf = book.format === 'pdf';
-    openSheet(function (body) {
-      var group = el('div', 'group');
-      group.appendChild(el('div', 'group-title', '外观'));
+    var seedNames = [
+      { value: '5b6b4a', label: '橄榄' },
+      { value: '3e6b6b', label: '黛青' },
+      { value: '3a5e8c', label: '湖蓝' },
+      { value: '8a5a1f', label: '琥珀' },
+      { value: '6b3f6e', label: '梅紫' },
+      { value: '4a4a4a', label: '石墨' }
+    ];
+    var papers = [
+      { value: 'paper', label: '纸感' },
+      { value: 'warm', label: '暖黄' },
+      { value: 'white', label: '纯白' },
+      { value: 'night', label: '暗夜' }
+    ];
+    var typefaces = [
+      { value: 'system', label: '默认' },
+      { value: 'serif', label: '衬线' },
+      { value: 'sans', label: '无衬线' }
+    ];
+    function segmented(options, current, onPick) {
       var seg = el('div', 'seg');
+      options.forEach(function (option) {
+        var btn = el('button', option.value === current ? 'on' : '');
+        btn.type = 'button';
+        btn.textContent = option.label;
+        btn.addEventListener('click', function () {
+          onPick(option.value);
+          Array.prototype.forEach.call(seg.children, function (child, index) {
+            child.classList.toggle('on', options[index].value === option.value);
+          });
+        });
+        seg.appendChild(btn);
+      });
+      return seg;
+    }
+    function labelRow(text, valueText) {
+      var row = el('div', 'row');
+      row.appendChild(el('div', 'grow', text));
+      if (valueText != null) row.appendChild(el('span', 'val', valueText));
+      return row;
+    }
+    openSheet(function (body) {
+      var appearance = el('div', 'group');
+      appearance.appendChild(el('div', 'group-title', '外观'));
       var modes = [
         { value: '', label: '跟随系统' },
         { value: 'light', label: '日间' },
         { value: 'dark', label: '夜间' }
       ];
-      modes.forEach(function (mode) {
-        var btn = el('button', settings.theme === mode.value ? 'on' : '');
-        btn.type = 'button';
-        btn.textContent = mode.label;
-        btn.addEventListener('click', function () {
-          settings.theme = mode.value;
+      appearance.appendChild(segmented(modes, settings.theme, function (value) {
+        settings.theme = value;
+        saveSettings();
+        applyTheme();
+        if (isPdf) renderPdfPage();
+      }));
+      body.appendChild(appearance);
+
+      var colorGroup = el('div', 'group');
+      colorGroup.appendChild(el('div', 'group-title', '主题色'));
+      var swatches = el('div', 'swatches');
+      seedNames.forEach(function (seed) {
+        var dot = el('button', 'swatch' + (settings.seedColor === seed.value ? ' on' : ''));
+        dot.type = 'button';
+        dot.title = seed.label;
+        dot.setAttribute('aria-label', seed.label);
+        dot.style.background = '#' + seed.value;
+        dot.addEventListener('click', function () {
+          settings.seedColor = seed.value;
           saveSettings();
           applyTheme();
-          Array.prototype.forEach.call(seg.children, function (child, childIndex) {
-            child.classList.toggle('on', modes[childIndex].value === settings.theme);
+          Array.prototype.forEach.call(swatches.children, function (child, index) {
+            child.classList.toggle('on', seedNames[index].value === settings.seedColor);
           });
           if (isPdf) renderPdfPage();
         });
-        seg.appendChild(btn);
+        swatches.appendChild(dot);
       });
-      group.appendChild(seg);
-      body.appendChild(group);
+      colorGroup.appendChild(swatches);
+      body.appendChild(colorGroup);
+
+      var paperGroup = el('div', 'group');
+      paperGroup.appendChild(el('div', 'group-title', '阅读底色'));
+      paperGroup.appendChild(segmented(papers, settings.readerPaper, function (value) {
+        settings.readerPaper = value;
+        saveSettings();
+        applyTheme();
+        if (isPdf) renderPdfPage();
+      }));
+      body.appendChild(paperGroup);
+
       if (!isPdf) {
+        var typeGroup = el('div', 'group');
+        typeGroup.appendChild(el('div', 'group-title', '阅读字体'));
+        typeGroup.appendChild(segmented(typefaces, settings.readerTypeface, function (value) {
+          settings.readerTypeface = value;
+          saveSettings();
+          applyTheme();
+        }));
+        body.appendChild(typeGroup);
+
         var sizeGroup = el('div', 'group');
-        var row = el('div', 'row');
-        row.appendChild(el('div', 'grow', '字号'));
-        var value = el('span', 'val', String(Math.round(settings.fontSize)));
-        row.appendChild(value);
-        sizeGroup.appendChild(row);
-        var slider = makeSlider({
+        var sizeRow = labelRow('字号', String(Math.round(settings.fontSize)));
+        sizeGroup.appendChild(sizeRow);
+        sizeGroup.appendChild(makeSlider({
           min: 13, max: 28, value: settings.fontSize,
           onInput: function (v) {
             settings.fontSize = Math.round(v);
-            value.textContent = String(Math.round(v));
+            sizeRow.lastChild.textContent = String(Math.round(v));
             applyTheme();
           },
-          onCommit: function () { saveSettings(); }
-        });
-        sizeGroup.appendChild(slider.el);
+          onCommit: saveSettings
+        }).el);
         body.appendChild(sizeGroup);
+
+        var lineGroup = el('div', 'group');
+        var lineRow = labelRow('行距', settings.lineHeight.toFixed(2));
+        lineGroup.appendChild(lineRow);
+        lineGroup.appendChild(makeSlider({
+          min: 1.3, max: 2.4, value: settings.lineHeight,
+          onInput: function (v) {
+            settings.lineHeight = Math.round(v * 100) / 100;
+            lineRow.lastChild.textContent = settings.lineHeight.toFixed(2);
+            applyTheme();
+          },
+          onCommit: saveSettings
+        }).el);
+        body.appendChild(lineGroup);
       }
       body.appendChild(el('div', 'note',
-        isPdf ? 'PDF 和阅读记录只保存在这台设备上。'
-              : '文本内容只保存在这台设备上，分享时请自行确认版权。'));
+        '这些阅读设置只保存在这台设备上，不会改动分享文件。' +
+        (isPdf ? 'PDF 的底色会一并用于页面渲染；图片不会随夜间反色。'
+               : '文本内容只保存在这台设备上，分享时请自行确认版权。')));
     });
   }
 
@@ -999,8 +1254,9 @@
       pdfCanvas.style.width = Math.ceil(scaled.width / ratio) + 'px';
       pdfCanvas.style.height = Math.ceil(scaled.height / ratio) + 'px';
       var renderParams = { canvasContext: pdfCanvas.getContext('2d'), viewport: scaled };
-      if (effectiveDark()) {
-        renderParams.pageColors = { background: '#0E1012', foreground: '#E2E3D9' };
+      if (readerIsDark()) {
+        var colors = readerPaperColors(settings.readerPaper);
+        renderParams.pageColors = { background: colors.background, foreground: colors.foreground };
       }
       return page.render(renderParams).promise.then(function () {
         if (token !== state.renderToken) return;
@@ -1195,6 +1451,62 @@
     if (!packed) return Promise.reject(new Error('缺少字体：' + name));
     return Promise.resolve(base64Bytes(packed));
   };
+
+  /* ============ 滑动翻页 ============ */
+
+  function attachSwipe(stage) {
+    var startX = 0, startY = 0, startAt = 0, tracking = false, pointerId = null;
+    var startScrollLeft = 0, panning = false;
+    stage.addEventListener('pointerdown', function (event) {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      if (dialogEl || sheetEl || menuEl) return;
+      if (event.target && event.target.closest &&
+          event.target.closest('input, textarea, .slider, .topbar, .bottombar')) return;
+      tracking = true;
+      pointerId = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
+      startAt = Date.now();
+      startScrollLeft = stage.scrollLeft;
+      panning = false;
+    });
+    // 放大后的 PDF 超出阅读区宽度时，横向拖动先滚动画布，滚到边缘再翻转。
+    stage.addEventListener('pointermove', function (event) {
+      if (!tracking || event.pointerId !== pointerId) return;
+      if (stage.scrollWidth <= stage.clientWidth + 2) return;
+      var dx = event.clientX - startX;
+      var dy = event.clientY - startY;
+      if (Math.abs(dx) < Math.abs(dy) * 1.2) return;
+      panning = true;
+      stage.scrollLeft = startScrollLeft - dx;
+    });
+    stage.addEventListener('pointerup', function (event) {
+      if (!tracking || event.pointerId !== pointerId) return;
+      tracking = false;
+      pointerId = null;
+      if (dialogEl || sheetEl || menuEl) return;
+      if (event.target && event.target.closest &&
+          event.target.closest('input, textarea, .slider, .topbar, .bottombar')) return;
+      var dx = event.clientX - startX;
+      var dy = event.clientY - startY;
+      var elapsed = Math.max(1, Date.now() - startAt);
+      panning = false;
+      if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4 || Math.abs(dy) > 80) return;
+      if (elapsed > 800 && Math.abs(dx) < 120) return;
+      // 放大后的画布从中间开始拖动时只平移；已经贴到边缘还继续拖才翻页。
+      if (stage.scrollWidth > stage.clientWidth + 2) {
+        var atStart = startScrollLeft <= 4;
+        var atEnd = startScrollLeft + stage.clientWidth >= stage.scrollWidth - 4;
+        if (dx < 0 ? !atEnd : !atStart) return;
+      }
+      turn(dx < 0 ? 1 : -1);
+    });
+    stage.addEventListener('pointercancel', function () {
+      tracking = false;
+      pointerId = null;
+      panning = false;
+    });
+  }
 
   /* ============ 事件 ============ */
 

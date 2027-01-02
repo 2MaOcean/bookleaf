@@ -16,6 +16,7 @@ import '../widgets/edit_book_dialog.dart';
 import '../models/reader_prefs.dart';
 import '../widgets/import_dialog.dart';
 import '../widgets/reader_sheets.dart';
+import '../widgets/share_options_dialog.dart';
 import 'reader_screen.dart';
 import 'text_reader_screen.dart';
 
@@ -32,6 +33,11 @@ class _ImportTask {
     this.totalBytes,
     this.cover,
     this.autoCover = true,
+    this.chapters = const [],
+    this.bookmarks = const [],
+    this.pageOffset = 0,
+    this.lastPage = 1,
+    this.shareCover,
   });
 
   final String label;
@@ -42,6 +48,13 @@ class _ImportTask {
   final int? totalBytes;
   final Uint8List? cover;
   final bool autoCover;
+
+  /// 分享文件里带的阅读信息。
+  final List<Chapter> chapters;
+  final List<Bookmark> bookmarks;
+  final int pageOffset;
+  final int lastPage;
+  final Uint8List? shareCover;
 }
 
 class LibraryScreen extends StatefulWidget {
@@ -237,6 +250,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     title: book.cleanTitle,
                     totalBytes: book.bytes.length,
                     autoCover: book.format == BookFormat.pdf,
+                    chapters: book.chapters,
+                    bookmarks: book.bookmarks,
+                    pageOffset: book.pageOffset,
+                    lastPage: book.lastPage,
+                    shareCover: book.cover,
                   ),
                 );
               }
@@ -322,6 +340,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
             duplicates++;
           } else {
             added++;
+            await widget.store.applySharedInfo(
+              result.book.id,
+              pageOffset: task.pageOffset,
+              lastPage: task.lastPage,
+              chapters: task.chapters,
+              bookmarks: task.bookmarks,
+              cover: task.shareCover,
+            );
           }
         } on ImportException catch (error) {
           failures.add('${task.label}：${error.message}');
@@ -367,6 +393,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _shareBooks(List<Book> books) async {
     if (_busy || books.isEmpty) return;
+    final options = await showShareOptionsDialog(context, books: books);
+    if (options == null || !mounted) return;
     setState(() => _busy = true);
     final progress = ValueNotifier<int>(0);
     var dialogOpen = false;
@@ -418,6 +446,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final stream = buildShareHtmlStream(
         widget.store,
         ids,
+        options: options,
         onProgress: (bytes) {
           if (mounted) progress.value = bytes;
         },

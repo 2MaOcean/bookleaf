@@ -651,6 +651,43 @@ class LibraryStore extends ChangeNotifier {
     return updated;
   }
 
+  // ----- 分享文件带来的阅读信息 -----
+
+  /// 把分享文件里可选带的书签、章节、页码起点、阅读进度和封面应用到书上。
+  Future<void> applySharedInfo(
+    String id, {
+    int pageOffset = 0,
+    int lastPage = 1,
+    List<Chapter> chapters = const [],
+    List<Bookmark> bookmarks = const [],
+    Uint8List? cover,
+  }) async {
+    if (bookById(id) == null) return;
+    if (pageOffset != 0) setPageOffset(id, pageOffset);
+    if (lastPage > 1) saveProgress(id, lastPage);
+    if (chapters.isNotEmpty) {
+      replaceChapters(id, [
+        for (final chapter in chapters)
+          Chapter(
+            id: newId(),
+            title: chapter.title,
+            page: chapter.page,
+            level: chapter.level,
+          ),
+      ]);
+    }
+    for (final bookmark in bookmarks) {
+      addBookmark(id, bookmark.page, bookmark.title);
+    }
+    if (cover != null && cover.isNotEmpty) {
+      try {
+        await setCover(id, cover);
+      } catch (_) {
+        // 封面写入失败不影响导入。
+      }
+    }
+  }
+
   // ----- 阅读偏好 -----
 
   void updatePrefs(ReaderPrefs prefs) {

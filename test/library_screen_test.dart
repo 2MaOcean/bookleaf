@@ -4,11 +4,13 @@ import 'dart:typed_data';
 import 'package:bookleaf/data/library_store.dart';
 import 'package:bookleaf/data/pdf_inspector.dart';
 import 'package:bookleaf/data/pdf_source.dart';
+import 'package:bookleaf/data/share_html.dart';
 import 'package:bookleaf/models/book.dart';
 import 'package:bookleaf/models/reader_prefs.dart';
 import 'package:bookleaf/screens/library_screen.dart';
 import 'package:bookleaf/theme.dart';
 import 'package:bookleaf/widgets/import_dialog.dart';
+import 'package:bookleaf/widgets/share_options_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -264,5 +266,98 @@ void main() {
 
     expect(draft?.title, '我的书');
     expect(draft?.autoCover, isTrue);
+  });
+
+  testWidgets('分享前可以逐项选择导出内容，取消不返回选项', (tester) async {
+    final date = DateTime(2026, 1, 1);
+    final books = [
+      Book(
+        id: 'a',
+        title: '有记录的书',
+        fileName: 'a.txt',
+        pageCount: 2,
+        fileSize: 10,
+        importedAt: date,
+        lastOpenedAt: date,
+        lastPage: 2,
+        pageOffset: 3,
+        bookmarks: [Bookmark(id: 'm', page: 1, title: '书签', createdAt: date)],
+        chapters: [Chapter(id: 'c', title: '章节', page: 1)],
+      ),
+    ];
+    ShareOptions? result;
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                result = await showShareOptionsDialog(context, books: books);
+              },
+              child: const Text('分享'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('分享'));
+    await tester.pumpAndSettle();
+    expect(find.text('导出分享文件'), findsOneWidget);
+    expect(find.text('书签'), findsOneWidget);
+    expect(find.text('章节'), findsOneWidget);
+    expect(find.text('封面'), findsOneWidget);
+    expect(find.text('阅读进度与页码起点'), findsOneWidget);
+    expect(find.text('阅读外观'), findsOneWidget);
+
+    await tester.tap(find.text('书签'));
+    await tester.tap(find.text('阅读外观'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导出'));
+    await tester.pumpAndSettle();
+    expect(result, isNotNull);
+    expect(result!.bookmarks, isFalse);
+    expect(result!.chapters, isTrue);
+    expect(result!.progress, isTrue);
+    expect(result!.readerPrefs, isFalse);
+  });
+
+  testWidgets('分享选项对话框取消时返回 null', (tester) async {
+    final date = DateTime(2026, 1, 1);
+    ShareOptions? result = const ShareOptions();
+    var opened = false;
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                opened = true;
+                result = await showShareOptionsDialog(
+                  context,
+                  books: [
+                    Book(
+                      id: 'a',
+                      title: '书',
+                      fileName: 'a.txt',
+                      pageCount: 1,
+                      fileSize: 1,
+                      importedAt: date,
+                      lastOpenedAt: date,
+                    ),
+                  ],
+                );
+              },
+              child: const Text('分享'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('分享'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(opened, isTrue);
+    expect(result, isNull);
   });
 }

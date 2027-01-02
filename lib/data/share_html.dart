@@ -16,12 +16,24 @@ class SharedBook {
     required this.fileName,
     required this.format,
     required this.bytes,
+    this.chapters = const [],
+    this.bookmarks = const [],
+    this.pageOffset = 0,
+    this.lastPage = 1,
+    this.cover,
   });
 
   final String title;
   final String fileName;
   final BookFormat format;
   final Uint8List bytes;
+
+  /// 分享文件里带的章节、书签、阅读进度和封面；没有时不导出。
+  final List<Chapter> chapters;
+  final List<Bookmark> bookmarks;
+  final int pageOffset;
+  final int lastPage;
+  final Uint8List? cover;
 
   /// 去掉首尾空白的书名，空书名回退到文件名。
   String get cleanTitle {
@@ -43,6 +55,43 @@ class ShareFormatException implements Exception {
   String toString() => message;
 }
 
+/// 导出分享文件时可选附带的内容。
+///
+/// 书页的偏好设置保存在各设备本地；这些是随书导出的内容，
+/// 是否带进分享文件由用户在导出时决定。
+class ShareOptions {
+  const ShareOptions({
+    this.bookmarks = true,
+    this.chapters = true,
+    this.cover = true,
+    this.progress = true,
+    this.readerPrefs = true,
+  });
+
+  /// 全部关闭：只导书本本身。
+  static const ShareOptions minimal = ShareOptions(
+    bookmarks: false,
+    chapters: false,
+    cover: false,
+    progress: false,
+    readerPrefs: false,
+  );
+
+  final bool bookmarks;
+  final bool chapters;
+  final bool cover;
+
+  /// 上次读到哪一页、页码起点。
+  final bool progress;
+
+  /// 导出时使用的阅读外观（主题、底色、字体、行距、字号），
+  /// 作为分享页面首次打开时的默认值；接收方仍可自行调整。
+  final bool readerPrefs;
+
+  bool get includesAnything =>
+      bookmarks || chapters || cover || progress || readerPrefs;
+}
+
 /// 每个分享 HTML 都需要的样式、脚本和模板。
 class _ShareChrome {
   _ShareChrome({
@@ -51,6 +100,7 @@ class _ShareChrome {
     required this.template,
     required this.purify,
     required this.icons,
+    required this.palettes,
   });
 
   final String css;
@@ -58,6 +108,9 @@ class _ShareChrome {
   final String template;
   final String purify;
   final String icons;
+
+  /// 六种主题色在日/夜间下的 Material 3 色板。
+  final String palettes;
 }
 
 /// 只有分享 PDF 时才需要内嵌的 PDF.js 和字形资源。
@@ -87,6 +140,7 @@ Future<_ShareChrome> _loadChrome() {
       _readAsset('viewer.template.html'),
       _readAsset('purify.min.js'),
       _readAsset('icons.js'),
+      _readAsset('palettes.js'),
     ]);
     return _ShareChrome(
       css: values[0],
@@ -94,6 +148,7 @@ Future<_ShareChrome> _loadChrome() {
       template: values[2],
       purify: values[3],
       icons: values[4],
+      palettes: values[5],
     );
   });
 }
@@ -182,6 +237,7 @@ class _StringSink implements Sink<String> {
 Stream<Uint8List> buildShareHtmlStream(
   LibraryStore store,
   List<String> bookIds, {
+  ShareOptions options = const ShareOptions(),
   void Function(int bytesWritten)? onProgress,
 }) async* {
   final chrome = await _loadChrome();
@@ -236,7 +292,6 @@ Stream<Uint8List> buildShareHtmlStream(
   }
   // 浏览器端净化 Markdown 中的原始 HTML，并把 Material 图标路径提供给界面。
   write('<script>\n${chrome.purify}\n</script>\n');
-  write('<script>\n${chrome.icons}\n</script>\n');
   write(afterLibs[0]);
   write('<script id="bookleaf-books" type="application/json">[');
   for (var i = 0; i < entries.length; i++) {
@@ -249,14 +304,18 @@ Stream<Uint8List> buildShareHtmlStream(
         ? 'markdown'
         : 'text';
     final base = <String, Object?>{
+      // 浏览器端用本地存储保存进度、书签和页码起点，按这个键区分书本。
+      'id': book.id,
       'title': book.title,
       'fileName': book.fileName,
       'format': format,
       'size': entry.bytes?.length ?? book.fileSize,
-      'pageOffset': book.pageOffset,
-      'lastPage': book.lastPage,
     };
-    if (book.chapters.isNotEmpty) {
+    if (options.progress) {
+      base['pageOffset'] = book.pageOffset;
+      base['lastPage'] = book.lastPage;
+    }
+    if (options.chapters && book.chapters.isNotEmpty) {
       base['chapters'] = [
         for (final chapter in book.chapters)
           {
@@ -266,13 +325,13 @@ Stream<Uint8List> buildShareHtmlStream(
           },
       ];
     }
-    if (book.bookmarks.isNotEmpty) {
+    if (options.bookmarks && book.bookmarks.isNotEmpty) {
       base['bookmarks'] = [
         for (final bookmark in book.bookmarks)
           {'title': bookmark.title, 'page': bookmark.page},
       ];
     }
-    if (book.coverUpdatedAt != null) {
+    if (options.cover && book.coverUpdatedAt != null) {
       try {
         final loaded = await store.coverOf(book.id);
         final cover = loaded ?? Uint8List(0);
@@ -285,8 +344,9 @@ Stream<Uint8List> buildShareHtmlStream(
       }
     }
     if (format == 'pdf') {
-      base['data'] = '';
+      // pages 要写在 data 之前：PDF 的 data 是流式拼接的，只保留它之前的字段。
       base['pages'] = book.pageCount;
+      base['data'] = '';
       final encoded = _safeJson(base);
       const marker = '"data":""';
       final start = encoded.lastIndexOf(marker);
@@ -321,7 +381,14 @@ Stream<Uint8List> buildShareHtmlStream(
     }
   }
   write(']</script>\n');
+  if (options.readerPrefs) {
+    write('<script id="bookleaf-prefs" type="application/json">');
+    write(_safeJson(store.prefs.toJson()));
+    write('</script>\n');
+  }
   write(afterBooks[0]);
+  write('<script>\n${chrome.icons}\n</script>\n');
+  write('<script>\n${chrome.palettes}\n</script>\n');
   write('<script>\n${chrome.js}\n</script>\n');
   write(afterBooks[1]);
   final rest = take();
@@ -364,6 +431,46 @@ List<SharedBook> parseShareHtml(String html) {
       'markdown' => BookFormat.markdown,
       _ => BookFormat.text,
     };
+    final chapters = <Chapter>[];
+    final rawChapters = item['chapters'];
+    if (rawChapters is List) {
+      for (final entry in rawChapters) {
+        if (entry is! Map) continue;
+        final title = entry['title'];
+        final page = entry['page'];
+        if (title is! String || page is! num) continue;
+        chapters.add(
+          Chapter(
+            id: newId(),
+            title: title,
+            page: page.toInt(),
+            level: entry['level'] is num ? (entry['level'] as num).toInt() : 0,
+          ),
+        );
+      }
+    }
+    final bookmarks = <Bookmark>[];
+    final rawBookmarks = item['bookmarks'];
+    final now = DateTime.now();
+    if (rawBookmarks is List) {
+      for (final entry in rawBookmarks) {
+        if (entry is! Map) continue;
+        final title = entry['title'];
+        final page = entry['page'];
+        if (title is! String || page is! num) continue;
+        bookmarks.add(
+          Bookmark(
+            id: newId(),
+            title: title,
+            page: page.toInt(),
+            createdAt: now,
+          ),
+        );
+      }
+    }
+    var coverBytes = item['cover'] is String
+        ? _decodeImage(item['cover'] as String)
+        : null;
     Uint8List? bytes;
     if (format == BookFormat.pdf) {
       if (data is! String || data.isEmpty) continue;
@@ -391,6 +498,15 @@ List<SharedBook> parseShareHtml(String html) {
         fileName: fileName,
         format: format,
         bytes: bytes,
+        chapters: chapters,
+        bookmarks: bookmarks,
+        pageOffset: item['pageOffset'] is num
+            ? (item['pageOffset'] as num).toInt()
+            : 0,
+        lastPage: item['lastPage'] is num
+            ? (item['lastPage'] as num).toInt()
+            : 1,
+        cover: coverBytes,
       ),
     );
   }
@@ -398,6 +514,16 @@ List<SharedBook> parseShareHtml(String html) {
     throw ShareFormatException(ShareFormatException.noBook);
   }
   return books;
+}
+
+Uint8List? _decodeImage(String value) {
+  final comma = value.indexOf(',');
+  if (comma < 0 || !value.substring(0, comma).contains('base64')) return null;
+  try {
+    return base64Decode(value.substring(comma + 1));
+  } catch (_) {
+    return null;
+  }
 }
 
 /// 快速判断一段内容是不是书页分享 HTML。
